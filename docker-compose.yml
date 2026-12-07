@@ -1,0 +1,63 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: clinicworks-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-clinicworks}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-clinicworks_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-clinicworks}
+    ports:
+      - '5433:5432'
+    volumes:
+      - clinicworks_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-clinicworks} -d ${POSTGRES_DB:-clinicworks}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: .
+      dockerfile: apps/backend/Dockerfile
+    container_name: clinicworks-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: development
+      BACKEND_PORT: 4000
+      BACKEND_HOST: 0.0.0.0
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      CORS_ORIGIN: http://localhost:5173,http://localhost:8080
+      DATABASE_URL: postgresql://${POSTGRES_USER:-clinicworks}:${POSTGRES_PASSWORD:-clinicworks_dev_password}@postgres:5432/${POSTGRES_DB:-clinicworks}
+      DATABASE_SSL: 'false'
+      REPOSITORY_DRIVER: postgres
+      STORAGE_PROVIDER: local
+      LOCAL_STORAGE_PATH: /app/uploads
+      MAX_UPLOAD_SIZE_MB: 10
+      PROCESSING_PROVIDER: mock
+    ports:
+      - '4000:4000'
+    volumes:
+      - clinicworks_uploads:/app/uploads
+
+  frontend:
+    build:
+      context: .
+      dockerfile: apps/frontend/Dockerfile
+      args:
+        VITE_API_BASE_URL: /api
+    container_name: clinicworks-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - '8080:80'
+
+volumes:
+  clinicworks_pgdata:
+  clinicworks_uploads:

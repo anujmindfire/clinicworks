@@ -1,0 +1,65 @@
+{
+  "name": "clinicworks",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ClinicWorks - Clinical Document Processing Platform monorepo",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  },
+  "scripts": {
+    "setup": "npm install",
+    "prepare": "husky",
+    "dev": "concurrently -n SHARED,BACKEND,FRONTEND -c cyan,green,magenta \"npm run build:shared && npm run dev:shared\" \"npm run dev:backend\" \"npm run dev:frontend\"",
+    "dev:shared": "npm run dev --workspace=@clinicworks/shared",
+    "dev:backend": "npm run dev --workspace=@clinicworks/backend",
+    "dev:frontend": "npm run dev --workspace=@clinicworks/frontend",
+    "build": "npm run clean && npm run build:shared && npm run build:backend && npm run build:functions && npm run build:frontend",
+    "build:shared": "npm run build --workspace=@clinicworks/shared",
+    "build:backend": "npm run build --workspace=@clinicworks/backend",
+    "build:functions": "npm run build --workspace=@clinicworks/functions",
+    "build:frontend": "npm run build --workspace=@clinicworks/frontend",
+    "package:webapp": "node scripts/package-webapp.mjs",
+    "package:functions": "node scripts/package-functions.mjs",
+    "package:all": "npm run build && npm run package:webapp && npm run package:functions",
+    "db:migrate": "npm run db:migrate --workspace=@clinicworks/shared",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "commitlint": "commitlint --edit",
+    "typecheck": "npm run build:shared && npm run typecheck --workspace=@clinicworks/backend && npm run typecheck --workspace=@clinicworks/functions && npm run typecheck --workspace=@clinicworks/frontend",
+    "generate:samples": "node scripts/generate-sample-pdfs.mjs",
+    "clean": "rm -rf packages/shared/dist apps/backend/dist apps/functions/dist apps/frontend/dist artifacts"
+  },
+  "lint-staged": {
+    "*.{ts,tsx,js,jsx,mjs,cjs}": [
+      "sh -c 'npx eslint --fix \"$@\" || true' --",
+      "prettier --write"
+    ],
+    "*.{json,md,yml,yaml,css,html}": [
+      "prettier --write"
+    ]
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^19.6.1",
+    "@commitlint/config-conventional": "^19.6.1",
+    "@eslint/js": "^9.19.0",
+    "concurrently": "^9.1.2",
+    "eslint": "^9.19.0",
+    "eslint-config-prettier": "^10.0.1",
+    "eslint-plugin-react-hooks": "^5.1.0",
+    "eslint-plugin-react-refresh": "^0.4.18",
+    "globals": "^15.14.0",
+    "husky": "^9.1.7",
+    "lint-staged": "^15.4.3",
+    "prettier": "^3.4.2",
+    "typescript": "^5.7.3",
+    "typescript-eslint": "^8.22.0"
+  }
+}

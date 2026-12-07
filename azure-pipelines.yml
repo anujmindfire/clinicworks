@@ -1,0 +1,112 @@
+trigger:
+  branches:
+    include:
+      - main
+
+pr:
+  branches:
+    include:
+      - main
+
+variables:
+  nodeVersion: '24.x'
+  azureServiceConnection: 'sc-clinicworks-azure-wif'
+  resourceGroupName: 'rg-clinicworks-dev-centralindia'
+  webAppName: 'app-clinicworks-dev-cin-001'
+  functionAppName: 'func-clinicworks-dev-cin'
+
+stages:
+  - stage: BuildAndPackage
+    displayName: 'Build, Verify, and Package Artifacts'
+    jobs:
+      - job: Build
+        displayName: 'Build Monorepo & Package Artifacts'
+        pool:
+          vmImage: 'ubuntu-latest'
+        steps:
+          - task: NodeTool@0
+            displayName: 'Use Node.js 24'
+            inputs:
+              versionSpec: '$(nodeVersion)'
+
+          - script: npm ci
+            displayName: 'Install workspace dependencies'
+
+          - script: npm run build
+            displayName: 'Build shared, backend, functions, and frontend'
+
+          - script: npm run typecheck
+            displayName: 'Run TypeScript typecheck'
+
+          - script: npm run lint
+            displayName: 'Run ESLint'
+
+          - script: npm run package:webapp
+            displayName: 'Package Linux Web App artifact'
+
+          - script: npm run package:functions
+            displayName: 'Package Windows Function App artifact'
+
+          - task: PublishPipelineArtifact@1
+            displayName: 'Publish Web App artifact'
+            inputs:
+              targetPath: '$(System.DefaultWorkingDirectory)/artifacts/webapp.zip'
+              artifact: 'webapp-package'
+              publishLocation: 'pipeline'
+
+          - task: PublishPipelineArtifact@1
+            displayName: 'Publish Function App artifact'
+            inputs:
+              targetPath: '$(System.DefaultWorkingDirectory)/artifacts/functions.zip'
+              artifact: 'functions-package'
+              publishLocation: 'pipeline'
+
+  - stage: DeployDev
+    displayName: 'Deploy to Azure (Dev)'
+    dependsOn: BuildAndPackage
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    jobs:
+      - deployment: DeployWebApp
+        displayName: 'Deploy Linux Web App (app-clinicworks-dev-cin-001)'
+        environment: 'clinicworks-dev'
+        pool:
+          vmImage: 'ubuntu-latest'
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - download: current
+                  artifact: 'webapp-package'
+
+                - task: AzureWebApp@1
+                  displayName: 'Deploy ClinicWorks Web App via WIF'
+                  inputs:
+                    azureSubscription: '$(azureServiceConnection)'
+                    appType: 'webAppLinux'
+                    appName: '$(webAppName)'
+                    resourceGroupName: '$(resourceGroupName)'
+                    package: '$(Pipeline.Workspace)/webapp-package/webapp.zip'
+                    runtimeStack: 'NODE|24-lts'
+                    startUpCommand: 'npm start'
+
+      - deployment: DeployFunctionApp
+        displayName: 'Deploy Windows Function App (func-clinicworks-dev-cin)'
+        environment: 'clinicworks-dev'
+        pool:
+          vmImage: 'ubuntu-latest'
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - download: current
+                  artifact: 'functions-package'
+
+                - task: AzureFunctionApp@2
+                  displayName: 'Deploy ClinicWorks Function App via WIF'
+                  inputs:
+                    connectedServiceNameARM: '$(azureServiceConnection)'
+                    appType: 'functionApp'
+                    appName: '$(functionAppName)'
+                    resourceGroupName: '$(resourceGroupName)'
+                    package: '$(Pipeline.Workspace)/functions-package/functions.zip'
+                    deploymentMethod: 'zipDeploy'

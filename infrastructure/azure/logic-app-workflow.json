@@ -1,0 +1,93 @@
+{
+  "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "functionAppBaseUrl": {
+      "type": "String",
+      "defaultValue": "https://func-clinicworks-dev-cin.azurewebsites.net"
+    },
+    "functionAppKey": {
+      "type": "SecureString"
+    }
+  },
+  "triggers": {
+    "When_a_HTTP_request_is_received": {
+      "type": "Request",
+      "kind": "Http",
+      "inputs": {
+        "method": "POST",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "documentId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "attemptId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "attemptNumber": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "triggerType": {
+              "type": "string",
+              "enum": ["upload", "retry"]
+            }
+          },
+          "required": ["documentId", "attemptId"]
+        }
+      }
+    }
+  },
+  "actions": {
+    "Respond_Accepted": {
+      "type": "Response",
+      "kind": "Http",
+      "runAfter": {},
+      "inputs": {
+        "statusCode": 202,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "accepted": true,
+          "documentId": "@triggerBody()?['documentId']",
+          "attemptId": "@triggerBody()?['attemptId']"
+        }
+      }
+    },
+    "Invoke_Process_Document_Function": {
+      "type": "Http",
+      "runAfter": {
+        "Respond_Accepted": ["Succeeded"]
+      },
+      "inputs": {
+        "method": "POST",
+        "uri": "@{parameters('functionAppBaseUrl')}/api/process-document",
+        "headers": {
+          "Content-Type": "application/json",
+          "x-functions-key": "@parameters('functionAppKey')"
+        },
+        "body": {
+          "documentId": "@triggerBody()?['documentId']",
+          "attemptId": "@triggerBody()?['attemptId']"
+        },
+        "retryPolicy": {
+          "type": "exponential",
+          "count": 2,
+          "interval": "PT10S",
+          "minimumInterval": "PT5S",
+          "maximumInterval": "PT30S"
+        }
+      },
+      "runtimeConfiguration": {
+        "secureData": {
+          "properties": ["inputs"]
+        }
+      }
+    }
+  },
+  "outputs": {}
+}

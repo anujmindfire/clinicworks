@@ -1,0 +1,8 @@
+node_modules/
+dist/
+build/
+coverage/
+uploads/
+sample-pdfs/
+package-lock.json
+*.sql
