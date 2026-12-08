@@ -50,6 +50,9 @@ param logicAppTriggerUrlSecretName string = 'logic-app-trigger-url'
 @description('Application Insights connection string')
 param appInsightsConnectionString string
 
+@description('OpenTelemetry cloud role / service name for Application Insights')
+param otelServiceName string = 'clinicworks-containerapp'
+
 @description('Allowed CORS origin for Container App')
 param corsOrigin string = ''
 
@@ -139,6 +142,7 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
             { name: 'AZURE_STORAGE_ACCOUNT_NAME', value: storageAccountName }
             { name: 'AZURE_STORAGE_CONTAINER_NAME', value: storageContainerName }
             { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsightsConnectionString }
+            { name: 'OTEL_SERVICE_NAME', value: otelServiceName }
             { name: 'DATABASE_URL', secretRef: 'database-url' }
             { name: 'LOGIC_APP_TRIGGER_URL', secretRef: 'logic-app-trigger-url' }
             { name: 'CORS_ORIGIN', value: corsOrigin }

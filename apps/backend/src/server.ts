@@ -1,3 +1,7 @@
+import {
+  isAzureMonitorEnabled,
+  shutdownBackendTelemetry,
+} from './telemetry/azureMonitor';
 import type { Sequelize } from 'sequelize';
 import type {
   DocumentProcessingContext,
@@ -22,7 +26,6 @@ import {
   InMemoryDocumentRepository,
   PostgresDocumentRepository,
 } from '@clinicworks/shared/repositories';
-import { flushTelemetry, initializeTelemetry } from '@clinicworks/shared/telemetry';
 import { ConfigurationError } from '@clinicworks/shared/utils';
 import { LocalStorageService } from './services/storage/localStorageService';
 import { AzureBlobStorageAdapter } from './services/storage/azureBlobStorageAdapter';
@@ -90,8 +93,6 @@ const buildAllowedCorsOrigins = (): string => {
 };
 
 const startServer = (): void => {
-  initializeTelemetry('clinicworks-webapp');
-
   let sequelize: Sequelize | null = null;
   let repository: IDocumentRepository;
 
@@ -150,6 +151,8 @@ const startServer = (): void => {
         processingMode,
         serveFrontendStatic,
         isMockProcessor: processor.isMock(),
+        azureMonitorEnabled: isAzureMonitorEnabled(),
+        otelServiceName: process.env.OTEL_SERVICE_NAME ?? 'clinicworks-webapp',
       },
       `ClinicWorks Backend listening on http://${env.BACKEND_HOST}:${listenPort}`,
     );
@@ -161,7 +164,7 @@ const startServer = (): void => {
       if (sequelize) {
         await sequelize.close();
       }
-      await flushTelemetry();
+      await shutdownBackendTelemetry();
       process.exit(0);
     });
   };
