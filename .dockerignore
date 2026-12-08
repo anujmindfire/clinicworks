@@ -1,0 +1,54 @@
+# Git & CI/CD
+.git
+.gitignore
+.github
+.husky
+azure-pipelines.yml
+docker-compose.yml
+
+# Environment files, secrets, and local configuration
+.env
+.env.*
+local.settings.json
+**/local.settings.json
+local.settings.*.json
+*.pem
+*.key
+*.pfx
+*.p12
+*.publishsettings
+.azure
+*.tfstate
+*.tfstate.*
+*.tfvars
+appsettings.Development.json
+appsettings.Local.json
+
+# Dependencies & build artifacts
+node_modules
+**/node_modules
+dist
+**/dist
+build
+artifacts
+*.zip
+*.tsbuildinfo
+
+# Local clinical PDFs, uploads, and sample data
+uploads
+apps/backend/uploads
+sample-pdfs
+**/*.pdf
+
+# Logs, docs, and IDE files
+logs
+*.log
+npm-debug.log*
+coverage
+.vscode
+.idea
+.DS_Store
+Thumbs.db
+docs
+infrastructure
+README.md
