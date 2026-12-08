@@ -27,6 +27,10 @@ var roleStorageBlobDataContributor = subscriptionResourceId(
   'Microsoft.Authorization/roleDefinitions',
   'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
 )
+var roleStorageBlobDataOwner = subscriptionResourceId(
+  'Microsoft.Authorization/roleDefinitions',
+  'b7e6dc6d-f1e8-4753-8033-0f276bb0955b'
+)
 var roleKeyVaultSecretsUser = subscriptionResourceId(
   'Microsoft.Authorization/roleDefinitions',
   '4633458b-17de-408a-b874-0445c86b69e6'
@@ -64,7 +68,8 @@ resource containerRegistry 'Microsoft.ContainerRegistry/registries@2023-07-01' e
   name: containerRegistryName
 }
 
-// Storage Blob Data Contributor -> Web App, Function App, Container App
+// Storage Blob Data Contributor -> Web App, Container App
+// Storage Blob Data Owner -> Function App (required for identity-based AzureWebJobsStorage__accountName host leases)
 resource webAppStorageRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(storageAccount.id, webAppPrincipalId, roleStorageBlobDataContributor)
   scope: storageAccount
@@ -76,10 +81,10 @@ resource webAppStorageRole 'Microsoft.Authorization/roleAssignments@2022-04-01' 
 }
 
 resource functionAppStorageRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(storageAccount.id, functionAppPrincipalId, roleStorageBlobDataContributor)
+  name: guid(storageAccount.id, functionAppPrincipalId, roleStorageBlobDataOwner)
   scope: storageAccount
   properties: {
-    roleDefinitionId: roleStorageBlobDataContributor
+    roleDefinitionId: roleStorageBlobDataOwner
     principalId: functionAppPrincipalId
     principalType: 'ServicePrincipal'
   }

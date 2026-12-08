@@ -121,19 +121,32 @@ docker push acrclinicworksdevcin.azurecr.io/clinicworks:v1
 
 ---
 
-## 6. Azure DevOps CI/CD & Branching
+## 6. Azure DevOps CI/CD, Branching & Repository Synchronization
 
 - Pipeline: [azure-pipelines.yml](azure-pipelines.yml).
-- **Branching Strategy**: Active work happens on feature branches → PR into `development` (runs `BuildAndPackage`: `npm ci`, `build`, `typecheck`, `lint`, `package:webapp`, `package:functions`) → PR into `main` (runs `BuildAndPackage` + `DeployDev`).
+- **Branching Strategy**: Feature branches → PR into `development` (runs `BuildAndPackage`: `npm ci`, `build`, `typecheck`, `lint`, Bicep compilation + `dev`/`test`/`prod` parameter validation, `package:webapp`, `package:functions`) → PR into `main` (runs `BuildAndPackage` + `DeployDev`).
+- **Azure Repos PR Validation**: PR triggers in YAML require enabling a **Build Validation Branch Policy** on `development` and `main` in Azure DevOps (**Repos → Branches → Branch policies**).
 - **OIDC / Workload Identity Federation**: `DeployDev` uses standard jobs with `AzureCLI@2` and service connection `sc-clinicworks-azure-wif` (zero embedded secrets) to deploy `webapp.zip` and `functions.zip` exclusively from `refs/heads/main`.
+- **Opt-In Bicep Infrastructure Deployment**: `InfraWhatIf` and `InfraDeploy` stages are **disabled by default** (`runInfraWhatIf=false`, `deployInfrastructure=false`), restricted to `main`, require secret pipeline variables (`CLINICWORKS_PG_ADMIN_PASSWORD`, `CLINICWORKS_LOGIC_APP_FUNCTION_KEY`), and enforce a `ManualValidation@0` approval gate after reviewing `what-if`.
+- **GitHub & Azure Repos Synchronization**:
+  - `origin` (GitHub: `git@github.com:anujmindfire/clinicworks.git`) is the code collaboration source.
+  - `azure` (Azure Repos: `https://dev.azure.com/clinicworks-devops/ClinicWorks/_git/ClinicWorks`) is the CI/CD deployment source.
+  - Sync commands (never remove either remote):
+    ```bash
+    git push origin development
+    git push azure development
+    # After merging PR development -> main in Azure Repos:
+    git fetch azure && git checkout main && git pull azure main && git push origin main
+    ```
 
 ---
 
 ## 7. Security, Identity & Key Vault
 
 - **Managed Identities**: System-Assigned Managed Identities enabled on `app-clinicworks-dev-cin-001`, `func-clinicworks-dev-cin`, and `ca-clinicworks-dev-cin`.
-- **Least-Privilege RBAC**:
-  - `Storage Blob Data Contributor` on `stclinicworksdevcin` (Web App, Function App, Container App)
+- **RBAC Assignments**:
+  - `Storage Blob Data Contributor` on `stclinicworksdevcin` (Web App, Container App)
+  - `Storage Blob Data Owner` on `stclinicworksdevcin` (Function App — required for identity-based `AzureWebJobsStorage__accountName` host blob leases because `stclinicworksdevcin` is shared between Function host storage and clinical PDFs)
   - `Key Vault Secrets User` on `kv-clinicworks-dev-cin` (Web App, Function App, Container App)
   - `Cognitive Services User` on `di-clinicworks-dev-cin` (Function App)
   - `Cognitive Services OpenAI User` on `oai-clinicworks-dev-sin` (Function App)
@@ -148,14 +161,15 @@ Modular Bicep lives under [infrastructure/azure/](infrastructure/azure/README.md
 - Entry point: [main.bicep](infrastructure/azure/main.bicep) orchestrating 11 modules (`monitoring`, `storage`, `keyVault`, `postgres`, `aiServices`, `webApp`, `functionApp`, `logicApp`, `containers`, `rbac`, `diagnostics`).
 - Environment parameter files: [dev.bicepparam](infrastructure/azure/parameters/dev.bicepparam) (references existing shared Log Analytics Workspace), [test.bicepparam](infrastructure/azure/parameters/test.bicepparam), and [prod.bicepparam](infrastructure/azure/parameters/prod.bicepparam) (HA, ZRS, purge protection, `P1v3`).
 - Secure parameters (`CLINICWORKS_PG_ADMIN_PASSWORD`, `CLINICWORKS_LOGIC_APP_FUNCTION_KEY`) are read from environment variables via `readEnvironmentVariable()` — never committed.
+- **Pre-Deployment Preservation**: Before running `az deployment group create` against an existing environment, preserve Entra ID EasyAuth app settings (`WEBSITE_AUTH_AAD_ALLOWED_TENANTS`, `MICROSOFT_PROVIDER_AUTHENTICATION_SECRET`) via `webAppAdditionalAppSettings` and ensure Key Vault secrets (`database-url`, `logic-app-trigger-url`) exist.
 
 ---
 
 ## 9. Monitoring, Telemetry & KQL Examples
 
-- **Web App Telemetry**: `@azure/monitor-opentelemetry` (`v1.21.0`) initialized first in [apps/backend/src/telemetry/azureMonitor.ts](apps/backend/src/telemetry/azureMonitor.ts) when `APPLICATIONINSIGHTS_CONNECTION_STRING` is set (`OTEL_SERVICE_NAME` distinguishes `clinicworks-webapp-*`, `clinicworks-containerapp-*`, and `func-clinicworks-dev-cin`). Collects HTTP requests, duration, failures/exceptions, PostgreSQL (`pg`) dependencies, Azure SDK dependencies, sanitized Logic App dependency spans, document outcome spans, and Live Metrics.
+- **Web App Telemetry**: `@azure/monitor-opentelemetry` (`v1.21.0`) initialized first in [apps/backend/src/telemetry/azureMonitor.ts](apps/backend/src/telemetry/azureMonitor.ts) when `APPLICATIONINSIGHTS_CONNECTION_STRING` is set (`OTEL_SERVICE_NAME` distinguishes `clinicworks-webapp-*`, `clinicworks-containerapp-*`, and `func-clinicworks-dev-cin`). Collects HTTP requests, duration, failures/exceptions, PostgreSQL (`pg`) dependencies, Azure SDK dependencies, sanitized Logic App dependency spans, document outcome spans (`clinicworks.document.outcome`), and Live Metrics.
 - **Function App Telemetry**: Native Azure Functions v4 + `applicationinsights` reporting to `appi-clinicworks-dev-cin`.
-- **Azure Monitor Alerts & Action Group**: Existing `ag-clinicworks-dev-cin` action group, availability test (`test-clinicworks-availability-dev-cin-appi-clinicworks-dev-cin`), and metric alerts for Web App HTTP 5xx/memory, Function failures, Logic App failed runs, and PostgreSQL CPU/memory/failed connections.
+- **Azure Monitor Alerts & Action Group**: Existing Portal-managed `ag-clinicworks-dev-cin` action group, availability test (`test-clinicworks-availability-dev-cin-appi-clinicworks-dev-cin`), and 7 metric alerts (`Http5xx > 0` for Web App and Function App, `AverageMemoryWorkingSet` for Web App, `RunsFailed > 0` for Logic App, and `cpu_percent`/`memory_percent`/`connections_failed` for PostgreSQL).
 
 ### Useful KQL Queries (`appi-clinicworks-dev-cin`)
 ```kql
@@ -165,10 +179,22 @@ requests
 | summarize total=count(), failed=countif(success == false), p95Ms=percentile(duration, 95) by cloud_RoleName, name
 | order by failed desc, p95Ms desc
 
-// 2. Document processing exceptions across Web App and Function App
-exceptions
+// 2. Internal FAILED document outcomes (including Logic App dispatch failures returning HTTP 201)
+dependencies
 | where timestamp > ago(24h)
-| project timestamp, cloud_RoleName, problemId, outerMessage
+| where name == "clinicworks.document.outcome"
+| where tostring(customDimensions["clinicworks.outcome.failed"]) == "true"
+   or tostring(customDimensions["clinicworks.document.status"]) == "FAILED"
+| project
+    timestamp,
+    cloud_RoleName,
+    documentId = tostring(customDimensions["clinicworks.document.id"]),
+    attemptId = tostring(customDimensions["clinicworks.attempt.id"]),
+    attemptNumber = toint(customDimensions["clinicworks.attempt.number"]),
+    status = tostring(customDimensions["clinicworks.document.status"]),
+    processingMode = tostring(customDimensions["clinicworks.processing.mode"]),
+    triggerType = tostring(customDimensions["clinicworks.trigger.type"]),
+    errorCode = tostring(customDimensions["clinicworks.error.code"])
 | order by timestamp desc
 
 // 3. Outgoing dependency latency (PostgreSQL, Blob Storage, Logic App, AI)
@@ -198,9 +224,11 @@ dependencies
 
 ## 11. Known Limitations
 
-- **Bicep not yet deployed**: Modular Bicep templates were compiled (`az bicep build`), validated (`az deployment group validate`), and previewed (`az deployment group what-if`), but `az deployment group create` has not been executed.
+- **Bicep validated, not deployed**: Modular Bicep templates were compiled (`az bicep build`), validated (`az deployment group validate`), and previewed (`az deployment group what-if`), but `az deployment group create` has not been executed.
+- **Public networking (development limitation)**: Development resources (PostgreSQL, Storage, Key Vault, AI services, ACR) use public endpoints with TLS 1.2+, RBAC, and firewall rules rather than VNet integration or Private Endpoints.
+- **Shared Function host storage & broader RBAC**: `stclinicworksdevcin` serves both Function App host storage (`AzureWebJobsStorage__accountName`) and the private `clinical-documents` container, requiring `Storage Blob Data Owner` for the Function App MI; production should separate host storage from clinical document storage.
 - **No automated test suite**: Automated unit/integration tests are intentionally not implemented; verification is manual plus build/typecheck/lint checks.
-- **Alert rules outside Bicep**: Existing Azure Monitor alert rules, action groups, and availability web tests in `rg-clinicworks-dev-centralindia` are not managed by the Bicep modules.
+- **Portal-managed alert rules outside Bicep**: The 8 existing Azure Monitor alert rules, action group (`ag-clinicworks-dev-cin`), and availability web test are managed in Azure Portal and not yet codified in Bicep.
 - **Independent Container App authentication**: `ca-clinicworks-dev-cin` authentication is configured independently of Web App (`app-clinicworks-dev-cin-001`) Microsoft Entra ID EasyAuth.
 - **Pending live Web App OpenTelemetry verification**: `@azure/monitor-opentelemetry` is implemented and verified locally, but live ingestion into `appi-clinicworks-dev-cin` is pending deployment of the updated Web App artifact.
 - **Async processing outcomes in Web App telemetry**: In Logic App async mode, final `SUCCESS`/`NEEDS_REVIEW`/`FAILED` processing outcomes occur in the Function App (captured by Function App telemetry), whereas Web App telemetry captures upload/retry dispatch and dispatch failures.
