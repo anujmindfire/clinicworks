@@ -1,231 +1,207 @@
 # ClinicWorks — Clinical Document Processing Platform
 
-ClinicWorks is a modular, TypeScript-first monorepo application for uploading clinical PDF documents, extracting **Blood Pressure (BP)** and **HbA1c** measurements, applying deterministic clinical processing rules, tracking confidence scores, and managing retry history.
+ClinicWorks is a TypeScript monorepo application for uploading clinical PDF documents, extracting **Blood Pressure (BP)** and **HbA1c** measurements via **Azure AI Document Intelligence** and **Azure OpenAI**, applying deterministic clinical rules, tracking confidence scores, and managing retry history in **Azure Database for PostgreSQL**.
 
-The initial release provides a complete local development foundation (React + Express + Sequelize + PostgreSQL + Joi + Docker Compose + local mock processor) designed with clean service interfaces for incremental deployment on **Microsoft Azure** (preferred starting region: **Central India**).
-
-> **Mock Processor Transparency Notice:** When Azure AI services are not configured (`PROCESSING_PROVIDER=mock`), ClinicWorks uses a clearly labeled local development processor (`MockDocumentProcessor`). Selectable-text PDFs are parsed locally with rule-based extraction; scanned/image-based PDFs return simulated review records flagged `NEEDS_REVIEW`. It does **not** perform real AI or OCR processing.
+> **Synthetic Data Notice:** This development environment and infrastructure are intended for **synthetic clinical documents only**. Do not upload real patient records or unnecessary PII.
 
 ---
 
-## Architecture
+## 1. Architecture & Document Processing Workflow
 
 ```mermaid
 flowchart LR
-    Browser["Web Browser"] --> Frontend["apps/frontend (React + Vite + Tailwind)"]
-    Frontend -->|"REST /api/*"| Backend["apps/backend (Express Routes, Controllers, Clinical Services)"]
-    Shared["packages/shared (Sequelize Models, DB, Config, Joi Validation, Middleware, Repositories, Utils, Types, Constants)"] --> Backend
-    Shared -->|"Browser-safe Types, Constants & Utils"| Frontend
-
-    subgraph Core["Shared Infrastructure & Backend Adapters"]
-        Backend --> Rules["Clinical Rules Engine (BP, HbA1c, Confidence)"]
-        Backend --> Storage["IStorageService"]
-        Backend --> Processor["IDocumentProcessor"]
-        Shared --> Repo["IDocumentRepository (Sequelize)"]
-    end
-
-    Storage --> LocalFS["Local Filesystem (./uploads)"]
-    Storage -.->|"Future"| AzureBlob["Azure Blob Storage"]
-    Processor --> MockProc["MockDocumentProcessor (Local Dev)"]
-    Processor -.->|"Future"| AzureAI["Azure AI Document Intelligence + Azure OpenAI"]
-    Repo --> Postgres["PostgreSQL 16 (Sequelize + pg)"]
-    Repo -.->|"Future"| AzurePG["Azure Database for PostgreSQL"]
+    User["Clinician / Reviewer Browser"] --> WebApp["Linux Web App (app-clinicworks-dev-cin-001)<br/>React SPA + Express REST API (Node 24)"]
+    User -.->|"Container Alternative"| ContainerApp["Azure Container App (ca-clinicworks-dev-cin)<br/>Docker clinicworks:v1 via ACR"]
+    WebApp -->|"Upload PDF (Managed Identity)"| Blob["Private Blob Storage<br/>stclinicworksdevcin / clinical-documents"]
+    WebApp -->|"Persist & Poll (TLS)"| PG["PostgreSQL Flexible Server<br/>psql-clinicworks-dev-isc / clinicworks"]
+    WebApp -->|"Server-side HTTPS POST<br/>(Key Vault Secret)"| LogicApp["Azure Logic App<br/>logic-clinicworks-dev-cin"]
+    LogicApp -->|"202 Accepted + Async Invoke<br/>(Function Key)"| Func["Windows Function App<br/>func-clinicworks-dev-cin (Node 24)"]
+    Func -->|"Read Original PDF (MI)"| Blob
+    Func -->|"OCR prebuilt-read (MI)"| DI["Azure AI Document Intelligence<br/>di-clinicworks-dev-cin"]
+    Func -->|"JSON Extraction (MI)"| OAI["Azure OpenAI (gpt-4.1-mini)<br/>oai-clinicworks-dev-sin"]
+    Func -->|"Deterministic Clinical Rules<br/>& Atomic Update"| PG
+    WebApp & Func & ContainerApp -->|"Secrets (MI)"| KV["Azure Key Vault<br/>kv-clinicworks-dev-cin"]
+    WebApp & Func & ContainerApp -->|"Telemetry"| AppInsights["Application Insights<br/>appi-clinicworks-dev-cin"]
 ```
 
-For detailed sequence diagrams, see [docs/architecture.md](docs/architecture.md).
+### End-to-End Processing Flow
+1. **Upload (`POST /api/documents`)**: Validates PDF header/MIME/size (max 10 MB), stores the original PDF once at `documents/<documentId>.pdf` in private Blob Storage (`ifNoneMatch: '*'`), creates `documents` (`PENDING`), and atomically locks the row (`SELECT ... FOR UPDATE`) to create `processing_attempts` (`attempt #1`, `PROCESSING`).
+2. **Async Orchestration**: Backend invokes `logic-clinicworks-dev-cin` server-side with `{ documentId, attemptId, attemptNumber, triggerType }`. Logic App immediately returns `202 Accepted` and invokes `POST /api/process-document` on `func-clinicworks-dev-cin`.
+3. **OCR, AI & Clinical Rules**: Function App atomically claims the attempt (`claimAttemptForExecution` — idempotent skip if already completed), reads the PDF from Blob Storage, runs Document Intelligence (`prebuilt-read`), calls Azure OpenAI (`gpt-4.1-mini`, strict JSON mode + Joi validation), applies shared deterministic clinical rules (`@clinicworks/shared/clinical`), and persists `extracted_results`, `processing_attempts`, and `documents` in one PostgreSQL transaction.
+4. **Live UI Refresh & Retry (`POST /api/documents/:documentId/processing-attempts`)**: React Upload, Documents, and Document Detail pages automatically poll while `PENDING`/`PROCESSING`. Retries lock the row (`SELECT ... FOR UPDATE`) to block concurrent retries (`409 Conflict`), reuse the original Blob PDF, and append a new attempt record.
 
 ---
 
-## Technology Stack
+## 2. Azure Resources (`rg-clinicworks-dev-centralindia`)
 
-- **Frontend (`apps/frontend`)**: React 19, TypeScript (`.ts`/`.tsx` imports, arrow functions), Vite 6, React Router, Axios, Tailwind CSS v4, React Hook Form, Lucide Icons, Vitest + Testing Library
-- **Backend (`apps/backend`)**: Node.js, Express.js, TypeScript, Helmet, CORS, Clinical Rules Engine, Storage & Processing Adapters, Vitest + Supertest
-- **Shared (`packages/shared`)**:
-  - **Sequelize + PostgreSQL** models (`models/`), connection & SQL migrations (`database/`)
-  - **Joi** validation schemas (`validation/`, `schemas/`)
-  - **Config & Logging** (`config/` — Joi-validated env + Pino structured logger)
-  - **Express Middleware** (`middleware/` — Joi request validation, Multer PDF upload, Pino HTTP logger, centralized error handler)
-  - **Repositories** (`repositories/` — Sequelize PostgreSQL repository + in-memory test repository)
-  - **Types, Constants, & Common Arrow Utility Functions** (`types/`, `constants/`, `utils/`)
-- **Tooling & DevOps**: npm Workspaces, ESLint 9 (flat config), Prettier, Docker & Docker Compose, GitHub Actions CI, Azure Bicep blueprint
-
----
-
-## Monorepo Structure
-
-```text
-clinicworks/
-├── apps/
-│   ├── frontend/              # React + TypeScript + Vite web application
-│   └── backend/               # Express routes, controllers, clinical rules, storage & AI adapters
-├── packages/
-│   └── shared/                # Common shared package (Sequelize models, DB, config, middleware,
-│                              # repositories, Joi validation, schemas, types, constants, utils)
-├── infrastructure/
-│   └── azure/                 # Bicep IaC blueprint & Central India deployment plan
-├── docs/                      # API, architecture, and clinical rules documentation
-├── scripts/                   # Local setup and synthetic sample PDF generator
-├── tests/                     # End-to-end REST API integration tests
-├── .github/workflows/         # CI pipeline (lint, typecheck, test, build)
-├── docker-compose.yml         # Local PostgreSQL + Backend + Frontend stack
-├── Dockerfile                 # Production multi-stage backend image
-├── .env.example               # Environment configuration template (no secrets)
-├── eslint.config.js           # Root ESLint flat config
-├── .prettierrc                # Root Prettier config
-└── tsconfig.base.json         # Shared TypeScript compiler options
-```
+| Resource | Name | Region | Responsibility |
+| :--- | :--- | :--- | :--- |
+| App Service Plan & Web App | `asp-clinicworks-dev-cin` (`F1`), `app-clinicworks-dev-cin-001` | `centralindia` | Hosts Express API + React SPA (Linux Node.js 24 LTS) |
+| Function App & Plan | `ASP-rgclinicworksdevcentralindia-a65d` (`Y1`), `func-clinicworks-dev-cin` | `centralindia` | Serverless document OCR, OpenAI extraction, clinical rules & DB persistence (Windows Consumption Node 24) |
+| Logic App | `logic-clinicworks-dev-cin` | `centralindia` | Decoupled async orchestration between Web App and Function App |
+| Storage Account & Container | `stclinicworksdevcin` (`Standard_LRS`), `clinical-documents` | `centralindia` | Private PDF storage (`publicAccess: None`, TLS 1.2) |
+| PostgreSQL Flexible Server | `psql-clinicworks-dev-isc` (PG 18, `Standard_D4ds_v4`, DB `clinicworks`) | `indiasouthcentral` | Relational persistence (`documents`, `extracted_results`, `processing_attempts`, `schema_migrations`) |
+| Key Vault | `kv-clinicworks-dev-cin` (`Standard`, RBAC) | `centralindia` | Stores `DATABASE_URL` and `LOGIC_APP_TRIGGER_URL` secrets |
+| Document Intelligence | `di-clinicworks-dev-cin` (`F0`) | `centralindia` | OCR (`prebuilt-read`) for selectable and scanned PDFs |
+| Azure OpenAI | `oai-clinicworks-dev-sin` (`S0`), deployment `gpt-4.1-mini` | `southindia` | Structured non-PII JSON candidate extraction |
+| Container Registry & Apps | `acrclinicworksdevcin` (`Basic`), `cae-clinicworks-dev-cin`, `ca-clinicworks-dev-cin` | `centralindia` | Containerized deployment of `clinicworks:v1` (Consumption, port `4000`) |
+| Monitoring | `appi-clinicworks-dev-cin` + shared Log Analytics Workspace (`DefaultResourceGroup-CID`) | `centralindia` | Application telemetry, Live Metrics, alerts, and availability tests |
 
 ---
 
-## Prerequisites
+## 3. Clinical Extraction Rules (Deterministic)
 
-- **Node.js** `>= 20.x` (tested on Node 22/24)
-- **npm** `>= 10.x`
-- **PostgreSQL 16** (or **Docker** + **Docker Compose**)
+Implemented in [packages/shared/src/clinical/](packages/shared/src/clinical/clinicalRulesEngine.ts) and shared identically by Backend and Function App (see [docs/clinical-rules.md](docs/clinical-rules.md)):
+
+- **Blood Pressure (BP)**:
+  - **Age Exclusion**: Omitted (`null`) if `patientAge < 18`.
+  - **Filtering**: Excludes `goal`, `target`, `previous`, `historical`, `past`, `reference_range`, `example` contexts/labels and invalid pairs (`systolic <= diastolic` or out-of-range).
+  - **Selection**: Selects the **most recent** valid reading by date; if dates are missing or tied, selects the reading with the **lowest `systolic + diastolic` sum**.
+- **HbA1c**:
+  - **Filtering**: Excludes goals, targets, historical readings, and reference ranges.
+  - **Selection**: Selects the **lowest** valid HbA1c percentage (`2.0%–25.0%`).
+  - **Assignment-Specific Classification** *(not a clinical diagnosis)*: `> 5.9` → **Diabetes** (evaluated first), `> 5.7` → **Prediabetes**, otherwise **Normal**.
+- **Confidence & Status**: Uses combined OCR/model confidence (or heuristic fallback locally). Auto-approves (`SUCCESS`) when confidence `>= 0.75` and required fields are satisfied; otherwise flags `NEEDS_REVIEW`. Processing errors persist `FAILED` (retryable).
 
 ---
 
-## Installation & Environment Configuration
+## 4. Local Development & Environment Configuration
 
-1. Copy the environment template and adjust values if needed:
+**Prerequisites**: Node.js `24.x`, npm `10+`, PostgreSQL `16+` (or Docker Compose).
 
 ```bash
 cp .env.example .env
-```
-
-2. Install all workspace dependencies and build `@clinicworks/shared`:
-
-```bash
 npm install
-npm run build:shared
-```
-
-Key environment variables (validated via **Joi** on startup in `packages/shared/src/validation/envValidation.ts`):
-
-| Variable              | Default                                                                        | Description                                                   |
-| --------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------- |
-| `BACKEND_PORT`        | `4000`                                                                         | Express API listening port                                    |
-| `CORS_ORIGIN`         | `http://localhost:5173`                                                        | Allowed frontend origin(s), comma-separated                   |
-| `DATABASE_URL`        | `postgresql://clinicworks:clinicworks_dev_password@localhost:5432/clinicworks` | PostgreSQL connection string                                  |
-| `REPOSITORY_DRIVER`   | `postgres`                                                                     | `postgres` (Sequelize default) or `memory` (dev/test dry-run) |
-| `STORAGE_PROVIDER`    | `local`                                                                        | `local` or `azure_blob` (future)                              |
-| `LOCAL_STORAGE_PATH`  | `./uploads`                                                                    | Local PDF storage directory (gitignored)                      |
-| `MAX_UPLOAD_SIZE_MB`  | `10`                                                                           | Maximum PDF upload size                                       |
-| `PROCESSING_PROVIDER` | `mock`                                                                         | `mock` (local dev) or `azure_ai` (future)                     |
-| `VITE_API_BASE_URL`   | `http://localhost:4000/api`                                                    | API base URL used by Vite frontend                            |
-
-Never commit `.env` or uploaded documents to Git.
-
----
-
-## Database Setup & Migrations (PostgreSQL + Sequelize)
-
-Start a local PostgreSQL instance with Docker Compose:
-
-```bash
 docker compose up -d postgres
-```
-
-Run idempotent SQL migrations (`documents`, `extracted_results`, `processing_attempts`, indexes, constraints, and `updated_at` trigger):
-
-```bash
 npm run db:migrate
+npm run generate:samples   # Generates synthetic PDFs in ./sample-pdfs (gitignored)
+npm run dev                # Starts shared watcher, backend (:4000), and frontend (:5173)
 ```
 
-- Sequelize ORM schemas live in `packages/shared/src/models/` (`Document.ts`, `ExtractedResult.ts`, `ProcessingAttempt.ts`).
-- Database connection and SQL migrations live in `packages/shared/src/database/`.
-- No unnecessary patient-identifying information (PII) is stored.
+Key scripts: `npm run build`, `npm run typecheck`, `npm run lint`, `npm run package:webapp`, `npm run package:functions`, `npm run package:all`.
+
+When `APPLICATIONINSIGHTS_CONNECTION_STRING` is empty and `PROCESSING_PROVIDER=mock`, ClinicWorks runs locally with `MockDocumentProcessor` and `LocalStorageService` without requiring Azure credentials.
 
 ---
 
-## Local Development Commands
+## 5. Deployment Guides
 
+### Web App & Function App (ZIP Deployment)
 ```bash
-# Start shared watcher, backend (port 4000), and frontend (port 5173) together
-npm run dev
+npm ci && npm run package:all
 
-# Or start services individually
-npm run dev:backend
-npm run dev:frontend
+# Linux Web App (Node.js 24, startup: npm start)
+az webapp deploy \
+  --resource-group rg-clinicworks-dev-centralindia \
+  --name app-clinicworks-dev-cin-001 \
+  --src-path artifacts/webapp.zip \
+  --type zip
 
-# Generate synthetic clinical sample PDFs in ./sample-pdfs (gitignored)
-npm run generate:samples
-
-# Lint & format
-npm run lint
-npm run format
-npm run format:check
-
-# Typecheck & production build
-npm run typecheck
-npm run build
+# Windows Consumption Function App (Node.js 24)
+az functionapp deployment source config-zip \
+  --resource-group rg-clinicworks-dev-centralindia \
+  --name func-clinicworks-dev-cin \
+  --src artifacts/functions.zip
 ```
 
-Local URLs:
+### Logic App Orchestration (`logic-clinicworks-dev-cin`)
+- Workflow definition: [infrastructure/azure/logic-app-workflow.json](infrastructure/azure/logic-app-workflow.json).
+- Trigger: HTTP POST (`{ documentId, attemptId, attemptNumber?, triggerType? }`) → `Respond_Accepted` (`202`) → `Invoke_Process_Document_Function` (`POST /api/process-document` with `x-functions-key: @parameters('functionAppKey')`, `SecureString` parameter, `secureData.properties: ["inputs"]`, exponential retry count `2`).
+- Store the generated HTTP trigger URL in `kv-clinicworks-dev-cin` and reference it via `LOGIC_APP_TRIGGER_URL` on the Web App / Container App (never exposed to the frontend).
 
-- **Frontend**: `http://localhost:5173`
-- **Backend API**: `http://localhost:4000/api`
-- **Health Check**: `http://localhost:4000/api/health`
-
----
-
-## API Endpoints Summary
-
-| Method | Endpoint                   | Description                                                              |
-| ------ | -------------------------- | ------------------------------------------------------------------------ |
-| `GET`  | `/api/health`              | Service, database, storage, and processor health status                  |
-| `POST` | `/api/documents/upload`    | Upload PDF (`multipart/form-data`, field `file`), store, and process     |
-| `GET`  | `/api/documents`           | List documents with status filter, search, and pagination                |
-| `GET`  | `/api/documents/:id`       | Get document metadata, extracted clinical results, and attempt history   |
-| `POST` | `/api/documents/:id/retry` | Retry failed/review document reusing original stored file                |
-| `GET`  | `/api/dashboard/summary`   | Aggregate status counts, avg confidence, HbA1c distribution, recent docs |
-
-See full request/response schemas in [docs/api.md](docs/api.md) and business rules in [docs/clinical-rules.md](docs/clinical-rules.md).
-
----
-
-## Testing Instructions
-
-Run all backend unit tests, REST API integration tests, and frontend component tests:
-
+### Docker, ACR & Container Apps
+- Root multi-stage [Dockerfile](Dockerfile) (`node:24-alpine`, non-root user `clinicworks`, port `4000`, serves backend + React SPA) and [.dockerignore](.dockerignore).
 ```bash
-npm test
+docker build -t clinicworks:v1 .
+az acr login --name acrclinicworksdevcin
+docker tag clinicworks:v1 acrclinicworksdevcin.azurecr.io/clinicworks:v1
+docker push acrclinicworksdevcin.azurecr.io/clinicworks:v1
 ```
+- `ca-clinicworks-dev-cin` runs on `cae-clinicworks-dev-cin` (Consumption), pulls from ACR via System-Assigned Managed Identity (`AcrPull`), exposes external ingress on port `4000`, and resolves `DATABASE_URL` and `LOGIC_APP_TRIGGER_URL` via Key Vault secret references.
 
-Run workspace-specific suites:
+---
 
-```bash
-npm run test:backend
-npm run test:frontend
+## 6. Azure DevOps CI/CD & Branching
+
+- Pipeline: [azure-pipelines.yml](azure-pipelines.yml).
+- **Branching Strategy**: Active work happens on feature branches → PR into `development` (runs `BuildAndPackage`: `npm ci`, `build`, `typecheck`, `lint`, `package:webapp`, `package:functions`) → PR into `main` (runs `BuildAndPackage` + `DeployDev`).
+- **OIDC / Workload Identity Federation**: `DeployDev` uses standard jobs with `AzureCLI@2` and service connection `sc-clinicworks-azure-wif` (zero embedded secrets) to deploy `webapp.zip` and `functions.zip` exclusively from `refs/heads/main`.
+
+---
+
+## 7. Security, Identity & Key Vault
+
+- **Managed Identities**: System-Assigned Managed Identities enabled on `app-clinicworks-dev-cin-001`, `func-clinicworks-dev-cin`, and `ca-clinicworks-dev-cin`.
+- **Least-Privilege RBAC**:
+  - `Storage Blob Data Contributor` on `stclinicworksdevcin` (Web App, Function App, Container App)
+  - `Key Vault Secrets User` on `kv-clinicworks-dev-cin` (Web App, Function App, Container App)
+  - `Cognitive Services User` on `di-clinicworks-dev-cin` (Function App)
+  - `Cognitive Services OpenAI User` on `oai-clinicworks-dev-sin` (Function App)
+  - `AcrPull` on `acrclinicworksdevcin` (Container App)
+- **Authentication & Data Protection**: Microsoft Entra ID EasyAuth protects `app-clinicworks-dev-cin-001`; PostgreSQL enforces strict TLS (`rejectUnauthorized: true`); Blob container `clinical-documents` is private; no credentials or clinical text are logged.
+
+---
+
+## 8. Infrastructure as Code (Modular Bicep)
+
+Modular Bicep lives under [infrastructure/azure/](infrastructure/azure/README.md):
+- Entry point: [main.bicep](infrastructure/azure/main.bicep) orchestrating 11 modules (`monitoring`, `storage`, `keyVault`, `postgres`, `aiServices`, `webApp`, `functionApp`, `logicApp`, `containers`, `rbac`, `diagnostics`).
+- Environment parameter files: [dev.bicepparam](infrastructure/azure/parameters/dev.bicepparam) (references existing shared Log Analytics Workspace), [test.bicepparam](infrastructure/azure/parameters/test.bicepparam), and [prod.bicepparam](infrastructure/azure/parameters/prod.bicepparam) (HA, ZRS, purge protection, `P1v3`).
+- Secure parameters (`CLINICWORKS_PG_ADMIN_PASSWORD`, `CLINICWORKS_LOGIC_APP_FUNCTION_KEY`) are read from environment variables via `readEnvironmentVariable()` — never committed.
+
+---
+
+## 9. Monitoring, Telemetry & KQL Examples
+
+- **Web App Telemetry**: `@azure/monitor-opentelemetry` (`v1.21.0`) initialized first in [apps/backend/src/telemetry/azureMonitor.ts](apps/backend/src/telemetry/azureMonitor.ts) when `APPLICATIONINSIGHTS_CONNECTION_STRING` is set (`OTEL_SERVICE_NAME` distinguishes `clinicworks-webapp-*`, `clinicworks-containerapp-*`, and `func-clinicworks-dev-cin`). Collects HTTP requests, duration, failures/exceptions, PostgreSQL (`pg`) dependencies, Azure SDK dependencies, sanitized Logic App dependency spans, document outcome spans, and Live Metrics.
+- **Function App Telemetry**: Native Azure Functions v4 + `applicationinsights` reporting to `appi-clinicworks-dev-cin`.
+- **Azure Monitor Alerts & Action Group**: Existing `ag-clinicworks-dev-cin` action group, availability test (`test-clinicworks-availability-dev-cin-appi-clinicworks-dev-cin`), and metric alerts for Web App HTTP 5xx/memory, Function failures, Logic App failed runs, and PostgreSQL CPU/memory/failed connections.
+
+### Useful KQL Queries (`appi-clinicworks-dev-cin`)
+```kql
+// 1. Recent API failures and slow requests by cloud role
+requests
+| where timestamp > ago(24h)
+| summarize total=count(), failed=countif(success == false), p95Ms=percentile(duration, 95) by cloud_RoleName, name
+| order by failed desc, p95Ms desc
+
+// 2. Document processing exceptions across Web App and Function App
+exceptions
+| where timestamp > ago(24h)
+| project timestamp, cloud_RoleName, problemId, outerMessage
+| order by timestamp desc
+
+// 3. Outgoing dependency latency (PostgreSQL, Blob Storage, Logic App, AI)
+dependencies
+| where timestamp > ago(24h)
+| summarize calls=count(), failures=countif(success == false), avgMs=avg(duration) by cloud_RoleName, type, target
+| order by failures desc, avgMs desc
 ```
 
 ---
 
-## Docker Instructions
+## 10. Manual Testing & Troubleshooting
 
-Run the entire stack (PostgreSQL + Backend + Nginx Frontend) via Docker Compose:
-
-```bash
-docker compose up --build
-```
-
-Docker URLs:
-
-- **Frontend (Nginx)**: `http://localhost:8080`
-- **Backend API**: `http://localhost:4000/api`
-- **PostgreSQL**: `localhost:5432`
+1. **Health Checks**:
+   - Web App: `GET https://app-clinicworks-dev-cin-001.azurewebsites.net/api/health` → expect `database.status = "connected"`.
+   - Function App: `GET https://func-clinicworks-dev-cin.azurewebsites.net/api/health` (with `x-functions-key`).
+2. **End-to-End Verification**:
+   - Upload `sample-pdfs/synthetic-adult-complete.pdf` → verify card shows `Document Uploaded — Processing`, auto-refreshes to `SUCCESS`, and displays BP, HbA1c, and confidence.
+   - Upload `sample-pdfs/synthetic-scanned-readable.pdf` (300 DPI raster image, no text layer) → verify Document Intelligence OCR extracts `132/84 mmHg`, `6.2%` (`Diabetes`), age `45`.
+   - Upload `sample-pdfs/synthetic-pediatric-under18.pdf` → verify BP is omitted for age `< 18`.
+   - Test **Retry Processing** on a `FAILED` or `NEEDS_REVIEW` document → verify attempt count increments without re-uploading the PDF and concurrent retries return `409 Conflict`.
+3. **Troubleshooting**:
+   - Stuck in `PROCESSING`: Check Logic App run history (`logic-clinicworks-dev-cin`) and Function App logs (`func-clinicworks-dev-cin`).
+   - Database TLS/firewall errors: Verify PostgreSQL firewall allows Web App & Function App outbound IPs and `DATABASE_URL` Key Vault reference resolved (green checkmark in App Service Environment Variables).
 
 ---
 
-## Future Microsoft Azure Deployment Plan
+## 11. Known Limitations
 
-ClinicWorks is structured around swappable adapters (`IStorageService`, `IDocumentProcessor`, `IDocumentRepository`, `ISecretProvider`, `ITelemetryService`) and shared core modules in `packages/shared` (ready to be shared directly by future **Azure Functions** workers) with **Central India (`centralindia`)** as the preferred starting region:
-
-- **Hosting**: Azure App Service (primary) + Azure Container Apps (separate container deployment exercise via Azure Container Registry)
-- **Storage & Data**: Azure Blob Storage (original PDFs) + Azure Database for PostgreSQL Flexible Server
-- **AI & OCR**: Azure AI Document Intelligence (OCR/layout) + Azure OpenAI (structured extraction assistance), always feeding into the deterministic `clinicalRulesEngine`
-- **Async & Orchestration**: Azure Functions + Azure Logic Apps
-- **Security & Identity**: Microsoft Entra ID, Managed Identity, Azure Key Vault
-- **Monitoring & CI/CD**: Azure Monitor, Application Insights, Log Analytics, Azure DevOps, and Bicep IaC
-
-See [infrastructure/azure/README.md](infrastructure/azure/README.md) and [infrastructure/azure/main.bicep](infrastructure/azure/main.bicep) for the blueprint and pre-deployment regional verification checklist.
+- **Bicep not yet deployed**: Modular Bicep templates were compiled (`az bicep build`), validated (`az deployment group validate`), and previewed (`az deployment group what-if`), but `az deployment group create` has not been executed.
+- **No automated test suite**: Automated unit/integration tests are intentionally not implemented; verification is manual plus build/typecheck/lint checks.
+- **Alert rules outside Bicep**: Existing Azure Monitor alert rules, action groups, and availability web tests in `rg-clinicworks-dev-centralindia` are not managed by the Bicep modules.
+- **Independent Container App authentication**: `ca-clinicworks-dev-cin` authentication is configured independently of Web App (`app-clinicworks-dev-cin-001`) Microsoft Entra ID EasyAuth.
+- **Pending live Web App OpenTelemetry verification**: `@azure/monitor-opentelemetry` is implemented and verified locally, but live ingestion into `appi-clinicworks-dev-cin` is pending deployment of the updated Web App artifact.
+- **Async processing outcomes in Web App telemetry**: In Logic App async mode, final `SUCCESS`/`NEEDS_REVIEW`/`FAILED` processing outcomes occur in the Function App (captured by Function App telemetry), whereas Web App telemetry captures upload/retry dispatch and dispatch failures.
+- **Synthetic data only**: The development environment is intended exclusively for synthetic clinical PDFs, not real patient data.

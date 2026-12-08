@@ -319,6 +319,7 @@ module webApp './modules/webApp.bicep' = {
     storageAccountName: storage.outputs.storageAccountName
     storageContainerName: storage.outputs.containerName
     appInsightsConnectionString: monitoring.outputs.appInsightsConnectionString
+    otelServiceName: 'clinicworks-webapp-${environment}'
     keyVaultUri: keyVault.outputs.keyVaultUri
     databaseUrlSecretName: databaseUrlSecretName
     logicAppTriggerUrlSecretName: logicAppTriggerUrlSecretName
@@ -385,6 +386,7 @@ module containers './modules/containers.bicep' = {
     databaseUrlSecretName: databaseUrlSecretName
     logicAppTriggerUrlSecretName: logicAppTriggerUrlSecretName
     appInsightsConnectionString: monitoring.outputs.appInsightsConnectionString
+    otelServiceName: 'clinicworks-containerapp-${environment}'
     corsOrigin: containerAppCorsOrigin
     tags: commonTags
   }

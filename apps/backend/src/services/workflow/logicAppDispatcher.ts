@@ -1,15 +1,24 @@
 import type { IWorkflowDispatcher, WorkflowDispatchPayload } from '@clinicworks/shared';
 import { logger } from '@clinicworks/shared/config';
-import { telemetry } from '@clinicworks/shared/telemetry';
 import { ConfigurationError, ProcessingError } from '@clinicworks/shared/utils';
+import { recordDependencySpan } from '../../telemetry/azureMonitor';
 
 export interface LogicAppDispatcherConfig {
   triggerUrl: string;
   timeoutMs?: number;
 }
 
+const extractSafeHost = (url: string): string => {
+  try {
+    return new URL(url).host;
+  } catch {
+    return 'logic-app';
+  }
+};
+
 export class LogicAppWorkflowDispatcher implements IWorkflowDispatcher {
   private readonly triggerUrl: string;
+  private readonly targetHost: string;
   private readonly timeoutMs: number;
 
   constructor(config: LogicAppDispatcherConfig) {
@@ -20,6 +29,7 @@ export class LogicAppWorkflowDispatcher implements IWorkflowDispatcher {
       );
     }
     this.triggerUrl = trimmed;
+    this.targetHost = extractSafeHost(trimmed);
     this.timeoutMs = config.timeoutMs ?? 15_000;
   }
 
@@ -28,44 +38,49 @@ export class LogicAppWorkflowDispatcher implements IWorkflowDispatcher {
   public dispatch = async (payload: WorkflowDispatchPayload): Promise<void> => {
     const startedAt = Date.now();
     try {
-      const response = await fetch(this.triggerUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          documentId: payload.documentId,
-          attemptId: payload.attemptId,
-          attemptNumber: payload.attemptNumber,
-          triggerType: payload.triggerType,
-        }),
-        signal: AbortSignal.timeout(this.timeoutMs),
-      });
-
-      if (!response.ok) {
-        throw new ProcessingError(
-          `Azure Logic App workflow trigger rejected request with HTTP ${response.status}.`,
-        );
-      }
-
-      logger.info(
+      await recordDependencySpan(
+        'POST logic-app/trigger',
+        this.targetHost,
         {
-          documentId: payload.documentId,
-          attemptId: payload.attemptId,
-          attemptNumber: payload.attemptNumber,
-          triggerType: payload.triggerType,
-          statusCode: response.status,
-          durationMs: Date.now() - startedAt,
+          'clinicworks.document.id': payload.documentId,
+          'clinicworks.attempt.id': payload.attemptId,
+          'clinicworks.attempt.number': payload.attemptNumber,
+          'clinicworks.trigger.type': payload.triggerType,
         },
-        'Dispatched document processing workflow to Azure Logic App',
-      );
+        async () => {
+          const response = await fetch(this.triggerUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              documentId: payload.documentId,
+              attemptId: payload.attemptId,
+              attemptNumber: payload.attemptNumber,
+              triggerType: payload.triggerType,
+            }),
+            signal: AbortSignal.timeout(this.timeoutMs),
+          });
 
-      telemetry.trackEvent('LogicAppWorkflowDispatched', {
-        documentId: payload.documentId,
-        attemptId: payload.attemptId,
-        attemptNumber: payload.attemptNumber,
-        triggerType: payload.triggerType,
-      });
+          if (!response.ok) {
+            throw new ProcessingError(
+              `Azure Logic App workflow trigger rejected request with HTTP ${response.status}.`,
+            );
+          }
+
+          logger.info(
+            {
+              documentId: payload.documentId,
+              attemptId: payload.attemptId,
+              attemptNumber: payload.attemptNumber,
+              triggerType: payload.triggerType,
+              statusCode: response.status,
+              durationMs: Date.now() - startedAt,
+            },
+            'Dispatched document processing workflow to Azure Logic App',
+          );
+        },
+      );
     } catch (err) {
       const error =
         err instanceof ProcessingError
@@ -81,11 +96,6 @@ export class LogicAppWorkflowDispatcher implements IWorkflowDispatcher {
         },
         'Azure Logic App workflow dispatch failed',
       );
-      telemetry.trackException(error, {
-        category: 'logic_app_dispatch_failure',
-        documentId: payload.documentId,
-        attemptId: payload.attemptId,
-      });
       throw error;
     }
   };

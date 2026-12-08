@@ -34,6 +34,9 @@ param storageContainerName string = 'clinical-documents'
 @description('Application Insights connection string')
 param appInsightsConnectionString string
 
+@description('OpenTelemetry cloud role / service name for Application Insights')
+param otelServiceName string = 'clinicworks-webapp'
+
 @description('Key Vault URI (e.g. https://kv-clinicworks-dev-cin.vault.azure.net/)')
 param keyVaultUri string
 
@@ -56,6 +59,7 @@ var coreAppSettings = [
   { name: 'AZURE_STORAGE_ACCOUNT_NAME', value: storageAccountName }
   { name: 'AZURE_STORAGE_CONTAINER_NAME', value: storageContainerName }
   { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsightsConnectionString }
+  { name: 'OTEL_SERVICE_NAME', value: otelServiceName }
   {
     name: 'DATABASE_URL'
     value: '@Microsoft.KeyVault(SecretUri=${normalizedKvUri}secrets/${databaseUrlSecretName})'

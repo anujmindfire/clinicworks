@@ -13,8 +13,8 @@ import {
 } from '@clinicworks/shared';
 import { evaluateClinicalExtraction } from '@clinicworks/shared/clinical';
 import { logger } from '@clinicworks/shared/config';
-import { telemetry } from '@clinicworks/shared/telemetry';
 import { ConfigurationError, NotFoundError } from '@clinicworks/shared/utils';
+import { recordDocumentOutcomeTelemetry } from '../telemetry/azureMonitor';
 
 export interface DocumentServiceOptions {
   workflowDispatcher?: IWorkflowDispatcher;
@@ -83,6 +83,7 @@ export class DocumentService {
       attempt.id,
       attempt.attemptNumber,
       document.originalFilename,
+      'upload',
       async () => payload.buffer,
     );
   };
@@ -114,6 +115,7 @@ export class DocumentService {
       attempt.id,
       attempt.attemptNumber,
       document.originalFilename,
+      'retry',
       () => this.storage.getFile(document.filePath),
     );
   };
@@ -140,6 +142,15 @@ export class DocumentService {
         'PROCESSING_MODE is set to logic_app, but Logic App workflow dispatcher is not configured.',
       );
       await this.repository.failAttempt(documentId, attemptId, configError.message);
+      recordDocumentOutcomeTelemetry({
+        documentId,
+        attemptId,
+        attemptNumber,
+        status: processingStatus.failed,
+        processingMode: 'logic_app',
+        triggerType,
+        errorCode: 'LOGIC_APP_NOT_CONFIGURED',
+      });
       throw configError;
     }
 
@@ -155,12 +166,32 @@ export class DocumentService {
       if (!current) {
         throw new NotFoundError(`Document ${documentId} not found after workflow dispatch`);
       }
+
+      recordDocumentOutcomeTelemetry({
+        documentId,
+        attemptId,
+        attemptNumber,
+        status: current.processingStatus,
+        processingMode: 'logic_app',
+        triggerType,
+      });
+
       return current;
     } catch (err) {
       const safeErrorMessage =
         err instanceof Error
           ? err.message
           : 'Failed to dispatch document to Azure Logic App workflow.';
+
+      recordDocumentOutcomeTelemetry({
+        documentId,
+        attemptId,
+        attemptNumber,
+        status: processingStatus.failed,
+        processingMode: 'logic_app',
+        triggerType,
+        errorCode: 'LOGIC_APP_DISPATCH_FAILED',
+      });
 
       return this.repository.failAttempt(documentId, attemptId, safeErrorMessage);
     }
@@ -171,6 +202,7 @@ export class DocumentService {
     attemptId: string,
     attemptNumber: number,
     originalFilename: string,
+    triggerType: 'upload' | 'retry',
     loadFileBuffer: () => Promise<Buffer>,
   ): Promise<DocumentWithDetails> => {
     try {
@@ -217,15 +249,28 @@ export class DocumentService {
         'Completed clinical document processing attempt',
       );
 
+      recordDocumentOutcomeTelemetry({
+        documentId,
+        attemptId,
+        attemptNumber,
+        status: evaluation.processingStatus,
+        processingMode: 'inline',
+        triggerType,
+      });
+
       return updated;
     } catch (err) {
       const safeErrorMessage =
         err instanceof Error ? err.message : 'Document processing failed unexpectedly.';
 
-      telemetry.trackException(err instanceof Error ? err : new Error(safeErrorMessage), {
-        category: 'processing_failure',
+      recordDocumentOutcomeTelemetry({
         documentId,
         attemptId,
+        attemptNumber,
+        status: processingStatus.failed,
+        processingMode: 'inline',
+        triggerType,
+        errorCode: 'INLINE_PROCESSING_FAILED',
       });
 
       logger.warn(
