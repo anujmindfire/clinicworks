@@ -4,7 +4,7 @@
   "parameters": {
     "functionAppBaseUrl": {
       "type": "String",
-      "defaultValue": "https://func-clinicworks-dev-cin.azurewebsites.net"
+      "defaultValue": "https://func-clinicworks-dev-cin-fsc0dyfmasa7hjbt.centralindia-01.azurewebsites.net"
     },
     "functionAppKey": {
       "type": "SecureString"

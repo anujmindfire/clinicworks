@@ -1,15 +1,27 @@
-import { useState, type DragEvent } from 'react';
+import { useEffect, useState, type DragEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
-import { ArrowRight, CheckCircle2, FileText, ShieldCheck, UploadCloud, X } from 'lucide-react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  FileText,
+  Loader2,
+  ShieldCheck,
+  UploadCloud,
+  X,
+} from 'lucide-react';
 import { hba1cClassificationDisclaimer, uploadConstraints } from '@clinicworks/shared';
-import { uploadClinicalDocument } from '../services/documentApi';
+import { fetchDocumentById, uploadClinicalDocument } from '../services/documentApi';
 import { extractApiErrorMessage } from '../services/apiClient';
 import { formatBloodPressure, formatFileSize } from '../services/formatters';
 import type { DocumentDetailData } from '../types';
 import { StatusBadge } from '../components/statusBadge';
 import { ClassificationBadge } from '../components/classificationBadge';
 import { ConfidenceBar } from '../components/confidenceBar';
+
+const pollIntervalMs = 2_500;
 
 interface UploadFormValues {
   file: FileList | null;
@@ -22,6 +34,7 @@ export const UploadPage = () => {
   const [progress, setProgress] = useState(0);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [uploadedDoc, setUploadedDoc] = useState<DocumentDetailData | null>(null);
+  const [pollingNotice, setPollingNotice] = useState<string | null>(null);
 
   const {
     register,
@@ -32,9 +45,52 @@ export const UploadPage = () => {
     formState: { errors },
   } = useForm<UploadFormValues>();
 
+  const uploadedDocId = uploadedDoc?.id;
+  const uploadedDocStatus = uploadedDoc?.processingStatus;
+  const isAsyncProcessing =
+    uploadedDocStatus === 'PENDING' || uploadedDocStatus === 'PROCESSING';
+
+  useEffect(() => {
+    if (!uploadedDocId || !isAsyncProcessing) {
+      setPollingNotice(null);
+      return undefined;
+    }
+
+    let active = true;
+    let inFlight = false;
+
+    const pollStatus = async () => {
+      if (!active || inFlight) return;
+      inFlight = true;
+      try {
+        const latest = await fetchDocumentById(uploadedDocId);
+        if (!active) return;
+        setUploadedDoc(latest);
+        setPollingNotice(null);
+      } catch {
+        if (!active) return;
+        setPollingNotice(
+          'Temporary connection issue while checking processing status. Retrying automatically...',
+        );
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const timer = window.setInterval(() => {
+      void pollStatus();
+    }, pollIntervalMs);
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [uploadedDocId, isAsyncProcessing]);
+
   const validateAndSelectFile = (file: File | null) => {
     setSubmitError(null);
     setUploadedDoc(null);
+    setPollingNotice(null);
     clearErrors('file');
 
     if (!file) {
@@ -80,6 +136,7 @@ export const UploadPage = () => {
     setProgress(0);
     setSubmitError(null);
     setUploadedDoc(null);
+    setPollingNotice(null);
 
     try {
       const result = await uploadClinicalDocument(selectedFile, setProgress);
@@ -98,6 +155,37 @@ export const UploadPage = () => {
       validateAndSelectFile((event.target as HTMLInputElement).files?.[0] ?? null);
     },
   });
+
+  const getResultCardMeta = (status: DocumentDetailData['processingStatus']) => {
+    if (status === 'PENDING' || status === 'PROCESSING') {
+      return {
+        borderClass: 'border-sky-200',
+        title: 'Document Uploaded — Processing',
+        icon: <Loader2 className="h-5 w-5 animate-spin text-sky-600" aria-hidden="true" />,
+      };
+    }
+    if (status === 'SUCCESS') {
+      return {
+        borderClass: 'border-emerald-200',
+        title: 'Document Uploaded & Processed',
+        icon: <CheckCircle2 className="h-5 w-5 text-emerald-600" aria-hidden="true" />,
+      };
+    }
+    if (status === 'NEEDS_REVIEW') {
+      return {
+        borderClass: 'border-amber-200',
+        title: 'Document Processed — Needs Review',
+        icon: <AlertTriangle className="h-5 w-5 text-amber-600" aria-hidden="true" />,
+      };
+    }
+    return {
+      borderClass: 'border-rose-200',
+      title: 'Document Processing Failed',
+      icon: <AlertCircle className="h-5 w-5 text-rose-600" aria-hidden="true" />,
+    };
+  };
+
+  const resultMeta = uploadedDoc ? getResultCardMeta(uploadedDoc.processingStatus) : null;
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -212,25 +300,39 @@ export const UploadPage = () => {
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-teal-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-teal-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <UploadCloud className="h-4 w-4" aria-hidden="true" />
-            {uploading ? 'Processing...' : 'Upload & Process'}
+            {uploading ? 'Uploading...' : 'Upload & Process'}
           </button>
         </div>
       </form>
 
-      {uploadedDoc && (
-        <section className="rounded-2xl border border-emerald-200 bg-white p-6 shadow-xs">
+      {uploadedDoc && resultMeta && (
+        <section className={`rounded-2xl border ${resultMeta.borderClass} bg-white p-6 shadow-xs`}>
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex items-center gap-2.5">
-              <CheckCircle2 className="h-5 w-5 text-emerald-600" aria-hidden="true" />
+              {resultMeta.icon}
               <div>
-                <h3 className="text-base font-semibold text-slate-900">
-                  Document Uploaded &amp; Processed
-                </h3>
+                <h3 className="text-base font-semibold text-slate-900">{resultMeta.title}</h3>
                 <p className="text-xs text-slate-500">{uploadedDoc.originalFilename}</p>
               </div>
             </div>
             <StatusBadge status={uploadedDoc.processingStatus} />
           </div>
+
+          {isAsyncProcessing && (
+            <p className="mt-3 text-xs text-sky-700">
+              Extracting clinical measurements in the background. Results will appear automatically
+              when processing completes.
+            </p>
+          )}
+
+          {pollingNotice && isAsyncProcessing && (
+            <div
+              role="status"
+              className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800"
+            >
+              {pollingNotice}
+            </div>
+          )}
 
           {uploadedDoc.errorMessage && (
             <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
@@ -242,21 +344,27 @@ export const UploadPage = () => {
             <div className="rounded-xl bg-slate-50 p-4">
               <span className="text-xs font-medium text-slate-500">Blood Pressure</span>
               <p className="mt-1 text-lg font-bold text-slate-900">
-                {formatBloodPressure(uploadedDoc.extractedResult)}
+                {isAsyncProcessing
+                  ? 'Processing...'
+                  : formatBloodPressure(uploadedDoc.extractedResult)}
               </p>
             </div>
             <div className="rounded-xl bg-slate-50 p-4">
               <span className="text-xs font-medium text-slate-500">HbA1c</span>
               <div className="mt-1 flex items-center gap-2">
                 <span className="text-lg font-bold text-slate-900">
-                  {uploadedDoc.extractedResult?.hba1cValue !== null &&
-                  uploadedDoc.extractedResult?.hba1cValue !== undefined
-                    ? `${uploadedDoc.extractedResult.hba1cValue}%`
-                    : 'Not extracted'}
+                  {isAsyncProcessing
+                    ? 'Processing...'
+                    : uploadedDoc.extractedResult?.hba1cValue !== null &&
+                        uploadedDoc.extractedResult?.hba1cValue !== undefined
+                      ? `${uploadedDoc.extractedResult.hba1cValue}%`
+                      : 'Not extracted'}
                 </span>
-                <ClassificationBadge
-                  classification={uploadedDoc.extractedResult?.hba1cClassification ?? null}
-                />
+                {!isAsyncProcessing && (
+                  <ClassificationBadge
+                    classification={uploadedDoc.extractedResult?.hba1cClassification ?? null}
+                  />
+                )}
               </div>
               <p className="mt-1 text-[11px] text-slate-400">{hba1cClassificationDisclaimer}</p>
             </div>
