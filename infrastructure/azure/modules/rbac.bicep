@@ -10,9 +10,6 @@ param documentIntelligenceName string
 @description('Azure OpenAI account name')
 param openAiName string
 
-@description('Azure Container Registry name')
-param containerRegistryName string
-
 @description('Web App System-Assigned Managed Identity principal ID')
 param webAppPrincipalId string
 
@@ -21,6 +18,9 @@ param functionAppPrincipalId string
 
 @description('Container App System-Assigned Managed Identity principal ID')
 param containerAppPrincipalId string
+
+@description('Optional map of existing RBAC role assignment GUIDs to reuse for idempotent deployments against manually provisioned infrastructure')
+param roleAssignmentNameOverrides object = {}
 
 // Built-in Azure RBAC Role Definition IDs
 var roleStorageBlobDataContributor = subscriptionResourceId(
@@ -43,10 +43,6 @@ var roleCognitiveServicesOpenAiUser = subscriptionResourceId(
   'Microsoft.Authorization/roleDefinitions',
   '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd'
 )
-var roleAcrPull = subscriptionResourceId(
-  'Microsoft.Authorization/roleDefinitions',
-  '7f951dda-4ed3-4680-a7ca-43fe172d538d'
-)
 
 resource storageAccount 'Microsoft.Storage/storageAccounts@2023-05-01' existing = {
   name: storageAccountName
@@ -64,14 +60,12 @@ resource openAi 'Microsoft.CognitiveServices/accounts@2024-10-01' existing = {
   name: openAiName
 }
 
-resource containerRegistry 'Microsoft.ContainerRegistry/registries@2023-07-01' existing = {
-  name: containerRegistryName
-}
-
 // Storage Blob Data Contributor -> Web App, Container App
 // Storage Blob Data Owner -> Function App (required for identity-based AzureWebJobsStorage__accountName host leases)
 resource webAppStorageRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(storageAccount.id, webAppPrincipalId, roleStorageBlobDataContributor)
+  name: !empty(roleAssignmentNameOverrides.?webAppStorage ?? '')
+    ? roleAssignmentNameOverrides.webAppStorage
+    : guid(storageAccount.id, webAppPrincipalId, roleStorageBlobDataContributor)
   scope: storageAccount
   properties: {
     roleDefinitionId: roleStorageBlobDataContributor
@@ -81,7 +75,9 @@ resource webAppStorageRole 'Microsoft.Authorization/roleAssignments@2022-04-01' 
 }
 
 resource functionAppStorageRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(storageAccount.id, functionAppPrincipalId, roleStorageBlobDataOwner)
+  name: !empty(roleAssignmentNameOverrides.?functionAppStorage ?? '')
+    ? roleAssignmentNameOverrides.functionAppStorage
+    : guid(storageAccount.id, functionAppPrincipalId, roleStorageBlobDataOwner)
   scope: storageAccount
   properties: {
     roleDefinitionId: roleStorageBlobDataOwner
@@ -91,7 +87,9 @@ resource functionAppStorageRole 'Microsoft.Authorization/roleAssignments@2022-04
 }
 
 resource containerAppStorageRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(storageAccount.id, containerAppPrincipalId, roleStorageBlobDataContributor)
+  name: !empty(roleAssignmentNameOverrides.?containerAppStorage ?? '')
+    ? roleAssignmentNameOverrides.containerAppStorage
+    : guid(storageAccount.id, containerAppPrincipalId, roleStorageBlobDataContributor)
   scope: storageAccount
   properties: {
     roleDefinitionId: roleStorageBlobDataContributor
@@ -102,7 +100,9 @@ resource containerAppStorageRole 'Microsoft.Authorization/roleAssignments@2022-0
 
 // Key Vault Secrets User -> Web App, Function App, Container App
 resource webAppKvRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(keyVault.id, webAppPrincipalId, roleKeyVaultSecretsUser)
+  name: !empty(roleAssignmentNameOverrides.?webAppKv ?? '')
+    ? roleAssignmentNameOverrides.webAppKv
+    : guid(keyVault.id, webAppPrincipalId, roleKeyVaultSecretsUser)
   scope: keyVault
   properties: {
     roleDefinitionId: roleKeyVaultSecretsUser
@@ -112,7 +112,9 @@ resource webAppKvRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
 }
 
 resource functionAppKvRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(keyVault.id, functionAppPrincipalId, roleKeyVaultSecretsUser)
+  name: !empty(roleAssignmentNameOverrides.?functionAppKv ?? '')
+    ? roleAssignmentNameOverrides.functionAppKv
+    : guid(keyVault.id, functionAppPrincipalId, roleKeyVaultSecretsUser)
   scope: keyVault
   properties: {
     roleDefinitionId: roleKeyVaultSecretsUser
@@ -122,7 +124,9 @@ resource functionAppKvRole 'Microsoft.Authorization/roleAssignments@2022-04-01' 
 }
 
 resource containerAppKvRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(keyVault.id, containerAppPrincipalId, roleKeyVaultSecretsUser)
+  name: !empty(roleAssignmentNameOverrides.?containerAppKv ?? '')
+    ? roleAssignmentNameOverrides.containerAppKv
+    : guid(keyVault.id, containerAppPrincipalId, roleKeyVaultSecretsUser)
   scope: keyVault
   properties: {
     roleDefinitionId: roleKeyVaultSecretsUser
@@ -133,7 +137,9 @@ resource containerAppKvRole 'Microsoft.Authorization/roleAssignments@2022-04-01'
 
 // Cognitive Services User -> Function App on Document Intelligence
 resource functionAppDiRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(documentIntelligence.id, functionAppPrincipalId, roleCognitiveServicesUser)
+  name: !empty(roleAssignmentNameOverrides.?functionAppDi ?? '')
+    ? roleAssignmentNameOverrides.functionAppDi
+    : guid(documentIntelligence.id, functionAppPrincipalId, roleCognitiveServicesUser)
   scope: documentIntelligence
   properties: {
     roleDefinitionId: roleCognitiveServicesUser
@@ -144,22 +150,13 @@ resource functionAppDiRole 'Microsoft.Authorization/roleAssignments@2022-04-01' 
 
 // Cognitive Services OpenAI User -> Function App on Azure OpenAI
 resource functionAppOpenAiRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(openAi.id, functionAppPrincipalId, roleCognitiveServicesOpenAiUser)
+  name: !empty(roleAssignmentNameOverrides.?functionAppOpenAi ?? '')
+    ? roleAssignmentNameOverrides.functionAppOpenAi
+    : guid(openAi.id, functionAppPrincipalId, roleCognitiveServicesOpenAiUser)
   scope: openAi
   properties: {
     roleDefinitionId: roleCognitiveServicesOpenAiUser
     principalId: functionAppPrincipalId
-    principalType: 'ServicePrincipal'
-  }
-}
-
-// AcrPull -> Container App on Azure Container Registry
-resource containerAppAcrPullRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(containerRegistry.id, containerAppPrincipalId, roleAcrPull)
-  scope: containerRegistry
-  properties: {
-    roleDefinitionId: roleAcrPull
-    principalId: containerAppPrincipalId
     principalType: 'ServicePrincipal'
   }
 }

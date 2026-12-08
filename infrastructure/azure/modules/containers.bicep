@@ -56,10 +56,20 @@ param otelServiceName string = 'clinicworks-containerapp'
 @description('Allowed CORS origin for Container App')
 param corsOrigin string = ''
 
+@description('Assign AcrPull role to Container Apps Environment system-assigned identity before deploying Container App')
+param enableAcrPullRoleAssignment bool = true
+
+@description('Optional existing AcrPull role assignment GUID to reuse (leave empty to generate deterministically)')
+param acrPullRoleAssignmentName string = ''
+
 @description('Common resource tags')
 param tags object = {}
 
 var normalizedKvUri = endsWith(keyVaultUri, '/') ? keyVaultUri : '${keyVaultUri}/'
+var roleAcrPull = subscriptionResourceId(
+  'Microsoft.Authorization/roleDefinitions',
+  '7f951dda-4ed3-4680-a7ca-43fe172d538d'
+)
 
 resource containerRegistry 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
   name: containerRegistryName
@@ -74,10 +84,13 @@ resource containerRegistry 'Microsoft.ContainerRegistry/registries@2023-07-01' =
   }
 }
 
-resource containerAppsEnvironment 'Microsoft.App/managedEnvironments@2024-03-01' = {
+resource containerAppsEnvironment 'Microsoft.App/managedEnvironments@2025-01-01' = {
   name: containerAppsEnvironmentName
   location: location
   tags: tags
+  identity: {
+    type: 'SystemAssigned'
+  }
   properties: {
     appLogsConfiguration: {
       destination: 'azure-monitor'
@@ -91,10 +104,25 @@ resource containerAppsEnvironment 'Microsoft.App/managedEnvironments@2024-03-01'
   }
 }
 
-resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
+resource containerAppsEnvironmentAcrPullRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (enableAcrPullRoleAssignment) {
+  name: !empty(acrPullRoleAssignmentName)
+    ? acrPullRoleAssignmentName
+    : guid(containerRegistry.id, containerAppsEnvironment.id, roleAcrPull)
+  scope: containerRegistry
+  properties: {
+    roleDefinitionId: roleAcrPull
+    principalId: containerAppsEnvironment.identity.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
+resource containerApp 'Microsoft.App/containerApps@2025-01-01' = {
   name: containerAppName
   location: location
   tags: tags
+  dependsOn: [
+    containerAppsEnvironmentAcrPullRole
+  ]
   identity: {
     type: 'SystemAssigned'
   }
@@ -110,7 +138,7 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
       registries: [
         {
           server: containerRegistry.properties.loginServer
-          identity: 'system'
+          identity: 'system-environment'
         }
       ]
       secrets: [
@@ -161,6 +189,7 @@ output containerRegistryId string = containerRegistry.id
 output containerRegistryName string = containerRegistry.name
 output containerRegistryLoginServer string = containerRegistry.properties.loginServer
 output containerAppsEnvironmentId string = containerAppsEnvironment.id
+output containerAppsEnvironmentPrincipalId string = containerAppsEnvironment.identity.principalId
 output containerAppId string = containerApp.id
 output containerAppFqdn string = containerApp.properties.configuration.ingress.fqdn
 output containerAppPrincipalId string = containerApp.identity.principalId

@@ -19,6 +19,9 @@ param postgresServerName string
 @description('Storage Account name')
 param storageAccountName string
 
+@description('Logic App diagnostic setting name (parameterized to preserve existing dev diagnostic setting)')
+param logicAppDiagnosticSettingName string = 'diag-logic-to-law'
+
 resource keyVault 'Microsoft.KeyVault/vaults@2023-07-01' existing = {
   name: keyVaultName
 }
@@ -117,7 +120,7 @@ resource functionAppDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-0
 }
 
 resource logicAppDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
-  name: 'diag-logic-to-law'
+  name: logicAppDiagnosticSettingName
   scope: logicApp
   properties: {
     workspaceId: logAnalyticsWorkspaceId
