@@ -77,6 +77,16 @@ param containerMemory = '1Gi'
 param containerMinReplicas = 0
 param containerMaxReplicas = 10
 
-// Governance
+// Governance & Existing Resource Idempotency Overrides (rg-clinicworks-dev-centralindia)
 param enableRbacAssignments = true
+param acrPullRoleAssignmentName = '5b1975a0-2775-526a-a12e-acf99dfb6787'
+param rbacRoleAssignmentNameOverrides = {
+  functionAppStorage: '3dc55b70-46ab-46d2-8a5e-251a838c1bb5'
+  webAppKv: '19c6e103-4ba9-465b-8011-ba4ebcf6d5d0'
+  functionAppKv: '443635c0-159f-4ad0-b2db-4c9dcc67ee1b'
+  containerAppKv: '109549c9-a6dc-47d6-bc15-e589c3555dbc'
+  functionAppDi: '5717af94-a72e-4bfd-a264-169fcb0b4b92'
+  functionAppOpenAi: '72f00d90-2b18-424d-a649-c75e817d4b45'
+}
 param enableDiagnosticSettings = true
+param logicAppDiagnosticSettingName = 'diag-clinicworks-logic-dev-cin'

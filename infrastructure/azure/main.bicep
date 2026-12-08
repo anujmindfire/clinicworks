@@ -214,12 +214,21 @@ param containerMaxReplicas int = 10
 @description('Allowed CORS origin for Container App')
 param containerAppCorsOrigin string = ''
 
-// --- Governance Toggles ---
+// --- Governance Toggles & Idempotency Overrides ---
 @description('Deploy least-privilege RBAC role assignments for Managed Identities')
 param enableRbacAssignments bool = true
 
+@description('Optional existing AcrPull role assignment GUID on ACR for Container Apps Environment identity')
+param acrPullRoleAssignmentName string = ''
+
+@description('Optional map of existing RBAC role assignment GUIDs to reuse in rbac.bicep')
+param rbacRoleAssignmentNameOverrides object = {}
+
 @description('Deploy Azure Monitor diagnostic settings to Log Analytics Workspace')
 param enableDiagnosticSettings bool = true
+
+@description('Logic App diagnostic setting name (override for existing environments)')
+param logicAppDiagnosticSettingName string = 'diag-logic-to-law'
 
 var commonTags = {
   application: 'clinicworks'
@@ -388,6 +397,8 @@ module containers './modules/containers.bicep' = {
     appInsightsConnectionString: monitoring.outputs.appInsightsConnectionString
     otelServiceName: 'clinicworks-containerapp-${environment}'
     corsOrigin: containerAppCorsOrigin
+    enableAcrPullRoleAssignment: enableRbacAssignments
+    acrPullRoleAssignmentName: acrPullRoleAssignmentName
     tags: commonTags
   }
 }
@@ -400,10 +411,10 @@ module rbac './modules/rbac.bicep' = if (enableRbacAssignments) {
     keyVaultName: keyVault.outputs.keyVaultName
     documentIntelligenceName: documentIntelligenceName
     openAiName: openAiName
-    containerRegistryName: containers.outputs.containerRegistryName
     webAppPrincipalId: webApp.outputs.webAppPrincipalId
     functionAppPrincipalId: functionApp.outputs.functionAppPrincipalId
     containerAppPrincipalId: containers.outputs.containerAppPrincipalId
+    roleAssignmentNameOverrides: rbacRoleAssignmentNameOverrides
   }
 }
 
@@ -418,6 +429,7 @@ module diagnostics './modules/diagnostics.bicep' = if (enableDiagnosticSettings)
     logicAppName: logicApp.outputs.logicAppName
     postgresServerName: postgres.outputs.postgresServerName
     storageAccountName: storage.outputs.storageAccountName
+    logicAppDiagnosticSettingName: logicAppDiagnosticSettingName
   }
 }
 

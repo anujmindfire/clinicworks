@@ -32,6 +32,10 @@ param openAiDeploymentSkuName string = 'GlobalStandard'
 @description('Azure OpenAI deployment capacity (TPM thousands)')
 param openAiDeploymentCapacity int = 100
 
+@description('Default network ACL action for AI Services')
+@allowed(['Allow', 'Deny'])
+param networkAclsDefaultAction string = 'Allow'
+
 @description('Common resource tags')
 param tags object = {}
 
@@ -46,6 +50,11 @@ resource documentIntelligence 'Microsoft.CognitiveServices/accounts@2024-10-01' 
   properties: {
     customSubDomainName: documentIntelligenceName
     publicNetworkAccess: 'Enabled'
+    networkAcls: {
+      defaultAction: networkAclsDefaultAction
+      ipRules: []
+      virtualNetworkRules: []
+    }
   }
 }
 
@@ -60,6 +69,11 @@ resource openAi 'Microsoft.CognitiveServices/accounts@2024-10-01' = {
   properties: {
     customSubDomainName: openAiName
     publicNetworkAccess: 'Enabled'
+    networkAcls: {
+      defaultAction: networkAclsDefaultAction
+      ipRules: []
+      virtualNetworkRules: []
+    }
   }
 }
 
