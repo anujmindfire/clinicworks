@@ -2,11 +2,13 @@ trigger:
   branches:
     include:
       - main
+      - development
 
 pr:
   branches:
     include:
       - main
+      - development
 
 variables:
   nodeVersion: '24.x'
@@ -66,47 +68,55 @@ stages:
     dependsOn: BuildAndPackage
     condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
     jobs:
-      - deployment: DeployWebApp
+      - job: DeployWebApp
         displayName: 'Deploy Linux Web App (app-clinicworks-dev-cin-001)'
-        environment: 'clinicworks-dev'
         pool:
           vmImage: 'ubuntu-latest'
-        strategy:
-          runOnce:
-            deploy:
-              steps:
-                - download: current
-                  artifact: 'webapp-package'
+        steps:
+          - checkout: none
 
-                - task: AzureWebApp@1
-                  displayName: 'Deploy ClinicWorks Web App via WIF'
-                  inputs:
-                    azureSubscription: '$(azureServiceConnection)'
-                    appType: 'webAppLinux'
-                    appName: '$(webAppName)'
-                    resourceGroupName: '$(resourceGroupName)'
-                    package: '$(Pipeline.Workspace)/webapp-package/webapp.zip'
-                    runtimeStack: 'NODE|24-lts'
-                    startUpCommand: 'npm start'
+          - task: DownloadPipelineArtifact@2
+            displayName: 'Download Web App artifact'
+            inputs:
+              artifactName: 'webapp-package'
+              targetPath: '$(Pipeline.Workspace)/webapp-package'
 
-      - deployment: DeployFunctionApp
+          - task: AzureCLI@2
+            displayName: 'Deploy ClinicWorks Web App via Azure CLI (WIF)'
+            inputs:
+              azureSubscription: '$(azureServiceConnection)'
+              scriptType: 'bash'
+              scriptLocation: 'inlineScript'
+              inlineScript: |
+                set -euo pipefail
+                az webapp deploy \
+                  --resource-group "$(resourceGroupName)" \
+                  --name "$(webAppName)" \
+                  --src-path "$(Pipeline.Workspace)/webapp-package/webapp.zip" \
+                  --type zip
+
+      - job: DeployFunctionApp
         displayName: 'Deploy Windows Function App (func-clinicworks-dev-cin)'
-        environment: 'clinicworks-dev'
         pool:
           vmImage: 'ubuntu-latest'
-        strategy:
-          runOnce:
-            deploy:
-              steps:
-                - download: current
-                  artifact: 'functions-package'
+        steps:
+          - checkout: none
 
-                - task: AzureFunctionApp@2
-                  displayName: 'Deploy ClinicWorks Function App via WIF'
-                  inputs:
-                    connectedServiceNameARM: '$(azureServiceConnection)'
-                    appType: 'functionApp'
-                    appName: '$(functionAppName)'
-                    resourceGroupName: '$(resourceGroupName)'
-                    package: '$(Pipeline.Workspace)/functions-package/functions.zip'
-                    deploymentMethod: 'zipDeploy'
+          - task: DownloadPipelineArtifact@2
+            displayName: 'Download Function App artifact'
+            inputs:
+              artifactName: 'functions-package'
+              targetPath: '$(Pipeline.Workspace)/functions-package'
+
+          - task: AzureCLI@2
+            displayName: 'Deploy ClinicWorks Function App via Azure CLI (WIF)'
+            inputs:
+              azureSubscription: '$(azureServiceConnection)'
+              scriptType: 'bash'
+              scriptLocation: 'inlineScript'
+              inlineScript: |
+                set -euo pipefail
+                az functionapp deployment source config-zip \
+                  --resource-group "$(resourceGroupName)" \
+                  --name "$(functionAppName)" \
+                  --src "$(Pipeline.Workspace)/functions-package/functions.zip"
