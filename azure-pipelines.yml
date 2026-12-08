@@ -1,3 +1,7 @@
+# ClinicWorks Azure DevOps CI/CD Pipeline
+# Note: Azure Repos PR validation requires configuring a Build Validation Branch Policy
+# on both `development` and `main` in Azure DevOps -> Repos -> Branches -> Branch policies.
+
 trigger:
   branches:
     include:
@@ -9,6 +13,24 @@ pr:
     include:
       - main
       - development
+
+parameters:
+  - name: runInfraWhatIf
+    displayName: 'Run Azure Bicep Validate & What-If (main branch only)'
+    type: boolean
+    default: false
+  - name: deployInfrastructure
+    displayName: 'Deploy Azure Bicep Infrastructure (main branch only; requires What-If manual approval)'
+    type: boolean
+    default: false
+  - name: infraParameterFile
+    displayName: 'Bicep parameter file for infrastructure validation/deployment'
+    type: string
+    default: 'infrastructure/azure/parameters/dev.bicepparam'
+    values:
+      - 'infrastructure/azure/parameters/dev.bicepparam'
+      - 'infrastructure/azure/parameters/test.bicepparam'
+      - 'infrastructure/azure/parameters/prod.bicepparam'
 
 variables:
   nodeVersion: '24.x'
@@ -22,7 +44,7 @@ stages:
     displayName: 'Build, Verify, and Package Artifacts'
     jobs:
       - job: Build
-        displayName: 'Build Monorepo & Package Artifacts'
+        displayName: 'Build Monorepo, Validate Bicep & Package Artifacts'
         pool:
           vmImage: 'ubuntu-latest'
         steps:
@@ -42,6 +64,20 @@ stages:
 
           - script: npm run lint
             displayName: 'Run ESLint'
+
+          - script: |
+              set -euo pipefail
+              az bicep build --file infrastructure/azure/main.bicep --stdout > /dev/null
+              CLINICWORKS_PG_ADMIN_PASSWORD="ValidationPlaceholder!123" \
+              CLINICWORKS_LOGIC_APP_FUNCTION_KEY="ValidationPlaceholderKey" \
+                az bicep build-params --file infrastructure/azure/parameters/dev.bicepparam --stdout > /dev/null
+              CLINICWORKS_PG_ADMIN_PASSWORD="ValidationPlaceholder!123" \
+              CLINICWORKS_LOGIC_APP_FUNCTION_KEY="ValidationPlaceholderKey" \
+                az bicep build-params --file infrastructure/azure/parameters/test.bicepparam --stdout > /dev/null
+              CLINICWORKS_PG_ADMIN_PASSWORD="ValidationPlaceholder!123" \
+              CLINICWORKS_LOGIC_APP_FUNCTION_KEY="ValidationPlaceholderKey" \
+                az bicep build-params --file infrastructure/azure/parameters/prod.bicepparam --stdout > /dev/null
+            displayName: 'Compile Bicep and validate dev/test/prod parameter files'
 
           - script: npm run package:webapp
             displayName: 'Package Linux Web App artifact'
@@ -64,7 +100,7 @@ stages:
               publishLocation: 'pipeline'
 
   - stage: DeployDev
-    displayName: 'Deploy to Azure (Dev)'
+    displayName: 'Deploy Applications to Azure (Dev)'
     dependsOn: BuildAndPackage
     condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
     jobs:
@@ -120,3 +156,74 @@ stages:
                   --resource-group "$(resourceGroupName)" \
                   --name "$(functionAppName)" \
                   --src "$(Pipeline.Workspace)/functions-package/functions.zip"
+
+  # Opt-in infrastructure validation & what-if (disabled by default; main branch only).
+  # Requires secret pipeline variables: CLINICWORKS_PG_ADMIN_PASSWORD, CLINICWORKS_LOGIC_APP_FUNCTION_KEY.
+  - stage: InfraWhatIf
+    displayName: 'Infrastructure Validate & What-If (Opt-In)'
+    dependsOn: BuildAndPackage
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'), or(eq('${{ parameters.runInfraWhatIf }}', true), eq('${{ parameters.deployInfrastructure }}', true)))
+    jobs:
+      - job: WhatIf
+        displayName: 'Validate & Preview Bicep Changes'
+        pool:
+          vmImage: 'ubuntu-latest'
+        steps:
+          - task: AzureCLI@2
+            displayName: 'Run az deployment group validate and what-if'
+            env:
+              CLINICWORKS_PG_ADMIN_PASSWORD: $(CLINICWORKS_PG_ADMIN_PASSWORD)
+              CLINICWORKS_LOGIC_APP_FUNCTION_KEY: $(CLINICWORKS_LOGIC_APP_FUNCTION_KEY)
+            inputs:
+              azureSubscription: '$(azureServiceConnection)'
+              scriptType: 'bash'
+              scriptLocation: 'inlineScript'
+              inlineScript: |
+                set -euo pipefail
+                az deployment group validate \
+                  --resource-group "$(resourceGroupName)" \
+                  --template-file infrastructure/azure/main.bicep \
+                  --parameters "${{ parameters.infraParameterFile }}"
+                az deployment group what-if \
+                  --resource-group "$(resourceGroupName)" \
+                  --template-file infrastructure/azure/main.bicep \
+                  --parameters "${{ parameters.infraParameterFile }}"
+
+  # Opt-in infrastructure deployment (disabled by default; main branch only; gated by manual What-If review).
+  # Requires Contributor + User Access Administrator (if enableRbacAssignments=true) on target resource group.
+  - stage: InfraDeploy
+    displayName: 'Deploy Infrastructure (Opt-In, Approval Gated)'
+    dependsOn: InfraWhatIf
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'), eq('${{ parameters.deployInfrastructure }}', true))
+    jobs:
+      - job: ApproveWhatIf
+        displayName: 'Manual Approval After Reviewing What-If'
+        pool: server
+        steps:
+          - task: ManualValidation@0
+            timeoutInMinutes: 60
+            inputs:
+              instructions: 'Review the InfraWhatIf stage output (including EasyAuth app settings and RBAC changes) before approving infrastructure deployment.'
+              onTimeout: 'reject'
+
+      - job: ApplyBicep
+        displayName: 'Apply Bicep Deployment via WIF'
+        dependsOn: ApproveWhatIf
+        pool:
+          vmImage: 'ubuntu-latest'
+        steps:
+          - task: AzureCLI@2
+            displayName: 'Run az deployment group create'
+            env:
+              CLINICWORKS_PG_ADMIN_PASSWORD: $(CLINICWORKS_PG_ADMIN_PASSWORD)
+              CLINICWORKS_LOGIC_APP_FUNCTION_KEY: $(CLINICWORKS_LOGIC_APP_FUNCTION_KEY)
+            inputs:
+              azureSubscription: '$(azureServiceConnection)'
+              scriptType: 'bash'
+              scriptLocation: 'inlineScript'
+              inlineScript: |
+                set -euo pipefail
+                az deployment group create \
+                  --resource-group "$(resourceGroupName)" \
+                  --template-file infrastructure/azure/main.bicep \
+                  --parameters "${{ parameters.infraParameterFile }}"

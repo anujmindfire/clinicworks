@@ -66,6 +66,7 @@ var baseAppSettings = [
   { name: 'FUNCTIONS_EXTENSION_VERSION', value: '~4' }
   { name: 'FUNCTIONS_WORKER_RUNTIME', value: 'node' }
   { name: 'WEBSITE_NODE_DEFAULT_VERSION', value: '~24' }
+  { name: 'WEBSITE_RUN_FROM_PACKAGE', value: '1' }
   { name: 'AzureWebJobsSecretStorageType', value: 'files' }
   { name: 'SCM_DO_BUILD_DURING_DEPLOYMENT', value: 'false' }
   { name: 'WEBSITE_ENABLE_SYNC_UPDATE_SITE', value: 'true' }

@@ -45,14 +45,15 @@ No passwords, function keys, Logic App callback URLs, or connection strings are 
    - `CLINICWORKS_LOGIC_APP_FUNCTION_KEY` — Function key for `processDocument` passed into the Logic App `SecureString` parameter.
 2. Runtime application secrets (`DATABASE_URL`, `LOGIC_APP_TRIGGER_URL`) are referenced via **Key Vault references** (`@Microsoft.KeyVault(SecretUri=...)` and Container Apps Key Vault secret refs) using System-Assigned Managed Identities with `Key Vault Secrets User`.
 
-### Manual / Post-Deployment Prerequisites (Cannot Be Reproduced by Bicep Alone)
+### Manual / Post-Deployment Prerequisites & Operational Limitations
 
-1. **Key Vault Secrets Population**: Populate `database-url` and `logic-app-trigger-url` in Key Vault after provisioning PostgreSQL and Logic App (Logic App's SAS callback URL is generated post-deployment).
-2. **Function App Key Bootstrap**: On a brand-new environment, deploy the Function App code first, retrieve the `processDocument` Function Key, then supply `CLINICWORKS_LOGIC_APP_FUNCTION_KEY` to bind the Logic App.
-3. **Database Schema Migrations**: Run `npm run db:migrate` against the provisioned `clinicworks` PostgreSQL database to create the 4 schema tables.
-4. **Container Image Push**: Build and push `clinicworks:v1` to the target ACR before the Container App revision can pull the image.
-5. **Entra ID EasyAuth (App Service Authentication)**: App registration client IDs, tenant allow-lists (`WEBSITE_AUTH_AAD_ALLOWED_TENANTS`), and `MICROSOFT_PROVIDER_AUTHENTICATION_SECRET` are managed via Microsoft Entra ID and should be passed via `webAppAdditionalAppSettings` or preserved outside Bicep.
-6. **Azure Monitor Alert Rules & Availability Tests**: Existing alert rules, action group (`ag-clinicworks-dev-cin`), and web availability tests in `dev` are operational monitoring artifacts outside the core compute/data modules.
+1. **Bicep Validation vs. Deployment**: Templates are compiled (`az bicep build`), validated (`az deployment group validate`), and previewed (`az deployment group what-if`) — `az deployment group create` has **not** been executed against `rg-clinicworks-dev-centralindia`. In CI/CD ([azure-pipelines.yml](../../azure-pipelines.yml)), `InfraWhatIf` and `InfraDeploy` are disabled by default, restricted to `main`, and require manual approval after `what-if` review plus Contributor + User Access Administrator RBAC on `sc-clinicworks-azure-wif` (when `enableRbacAssignments=true`).
+2. **Preserve Existing EasyAuth & Runtime Secrets**: `app-clinicworks-dev-cin-001` currently has Entra ID EasyAuth settings (`WEBSITE_AUTH_AAD_ALLOWED_TENANTS`, `MICROSOFT_PROVIDER_AUTHENTICATION_SECRET`). Pass them via `webAppAdditionalAppSettings` before any Bicep deployment so they are not overwritten. Populate `database-url` and `logic-app-trigger-url` in Key Vault post-provisioning.
+3. **Shared Function Host Storage & RBAC**: In `dev`, `stclinicworksdevcin` serves both Function App host storage (`AzureWebJobsStorage__accountName`) and the private `clinical-documents` container, so [rbac.bicep](modules/rbac.bicep) assigns `Storage Blob Data Owner` to the Function App MI. For strict production isolation, use a dedicated Function host storage account.
+4. **Public Networking (Dev Limitation)**: Development services use public endpoints with TLS 1.2+, RBAC, and firewall rules rather than VNet integration or Private Endpoints.
+5. **Function App Key Bootstrap, Migrations & ACR Image**: On greenfield environments, deploy Function App code first to obtain the `processDocument` key for `CLINICWORKS_LOGIC_APP_FUNCTION_KEY`, run `npm run db:migrate`, and push `clinicworks:v1` to ACR.
+6. **Portal-Managed Alerts Outside Bicep**: The 8 existing Azure Monitor alert rules, action group (`ag-clinicworks-dev-cin`), and availability web test are managed in Azure Portal and are not yet codified in Bicep.
+7. **Azure Repos PR Branch Policy**: PR validation in `azure-pipelines.yml` requires configuring a Build Validation Branch Policy on `development` and `main` in Azure DevOps.
 
 ## Validation & Deployment Commands
 
