@@ -57,6 +57,7 @@ export class DocumentService {
       filePath: stored.filePath,
       contentType: payload.contentType,
       fileSize: stored.size,
+      processedBy: payload.processedBy ?? 'User',
       processingStatus: processingStatus.pending,
     });
 
@@ -72,6 +73,7 @@ export class DocumentService {
 
     const { document, attempt } = await this.repository.beginProcessingAttempt(documentId, {
       allowPending: true,
+      processedBy: payload.processedBy,
     });
 
     if (this.processingMode === 'logic_app') {
@@ -88,12 +90,16 @@ export class DocumentService {
     );
   };
 
-  public retryDocument = async (documentId: string): Promise<DocumentWithDetails> => {
+  public retryDocument = async (
+    documentId: string,
+    processedBy?: string,
+  ): Promise<DocumentWithDetails> => {
     // Atomically lock the document row (SELECT ... FOR UPDATE), verify retryable status,
     // mark as PROCESSING, and allocate the next attempt_number in a single transaction.
     // The original PDF in storage is reused without re-uploading.
     const { document, attempt } = await this.repository.beginProcessingAttempt(documentId, {
       allowPending: false,
+      processedBy,
     });
 
     logger.info(
@@ -231,6 +237,7 @@ export class DocumentService {
           extractionMetadata: evaluation.metadata,
         },
         {
+          documentType: evaluation.documentType,
           status: evaluation.processingStatus,
           confidenceScore: evaluation.confidenceScore,
           errorMessage: null,

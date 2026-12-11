@@ -65,6 +65,9 @@ stages:
           - script: npm run lint
             displayName: 'Run ESLint'
 
+          - script: npm test
+            displayName: 'Run clinical rules unit tests'
+
           - script: |
               set -euo pipefail
               az bicep build --file infrastructure/azure/main.bicep --stdout > /dev/null

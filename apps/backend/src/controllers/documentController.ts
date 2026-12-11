@@ -4,6 +4,18 @@ import { sendSuccess } from '@clinicworks/shared/utils';
 import { validateUploadedPdfFile } from '@clinicworks/shared/validation';
 import type { DocumentService } from '../services/documentService';
 
+const resolveProcessedBy = (req: Request): string => {
+  const easyAuthName = req.header('x-ms-client-principal-name')?.trim();
+  if (easyAuthName) {
+    return easyAuthName.slice(0, 120);
+  }
+  const explicitUser = req.header('x-processed-by')?.trim();
+  if (explicitUser) {
+    return explicitUser.slice(0, 120);
+  }
+  return 'User';
+};
+
 export class DocumentController {
   private readonly documentService: DocumentService;
   private readonly maxUploadBytes: number;
@@ -24,8 +36,9 @@ export class DocumentController {
       const document = await this.documentService.uploadAndProcess({
         buffer: validFile.buffer,
         originalFilename: validFile.originalname,
-        contentType: validFile.mimetype,
+        contentType: validFile.mimetype || 'application/pdf',
         fileSize: validFile.size,
+        processedBy: resolveProcessedBy(req),
       });
 
       sendSuccess(res, document, 201);
@@ -59,7 +72,10 @@ export class DocumentController {
 
   public retryDocument = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const document = await this.documentService.retryDocument(req.params.documentId);
+      const document = await this.documentService.retryDocument(
+        req.params.documentId,
+        resolveProcessedBy(req),
+      );
       sendSuccess(res, document, 201);
     } catch (err) {
       next(err);

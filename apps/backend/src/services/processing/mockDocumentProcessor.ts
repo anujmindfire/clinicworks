@@ -149,8 +149,18 @@ export class MockDocumentProcessor implements IDocumentProcessor {
         warnings.push('No BP or HbA1c patterns matched in selectable PDF text.');
       }
 
+      const inferredType =
+        bpCandidates.length > 0 && hba1cCandidates.length > 0
+          ? 'BOTH'
+          : bpCandidates.length > 0
+            ? 'BP'
+            : hba1cCandidates.length > 0
+              ? 'A1C'
+              : 'UNKNOWN';
+
       return {
         documentSourceType: documentSourceTypes.selectableText,
+        documentType: inferredType,
         processorProvider: this.getProviderName(),
         isMock: true,
         patientAge,
@@ -169,6 +179,7 @@ export class MockDocumentProcessor implements IDocumentProcessor {
 
     return {
       documentSourceType: documentSourceTypes.scannedImage,
+      documentType: 'BOTH',
       processorProvider: this.getProviderName(),
       isMock: true,
       patientAge: isPediatricHint ? 15 : 54,

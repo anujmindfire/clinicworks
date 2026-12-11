@@ -34,6 +34,7 @@
     "format:check": "prettier --check .",
     "commitlint": "commitlint --edit",
     "typecheck": "npm run build:shared && npm run typecheck --workspace=@clinicworks/backend && npm run typecheck --workspace=@clinicworks/functions && npm run typecheck --workspace=@clinicworks/frontend",
+    "test": "npm run build:shared && node --test scripts/test-clinical-rules.mjs",
     "generate:samples": "node scripts/generate-sample-pdfs.mjs",
     "clean": "rm -rf packages/shared/dist apps/backend/dist apps/functions/dist apps/frontend/dist artifacts"
   },

@@ -34,6 +34,9 @@ export class InMemoryDocumentRepository implements IDocumentRepository {
       filePath: input.filePath,
       contentType: input.contentType,
       fileSize: input.fileSize,
+      documentType: null,
+      processedBy: input.processedBy?.trim() || 'User',
+      dateProcessed: null,
       processingStatus: input.processingStatus,
       confidenceScore: null,
       errorMessage: null,
@@ -55,6 +58,8 @@ export class InMemoryDocumentRepository implements IDocumentRepository {
     }
     const updated: DocumentRecord = {
       ...existing,
+      ...(input.documentType !== undefined ? { documentType: input.documentType } : {}),
+      ...(input.dateProcessed !== undefined ? { dateProcessed: input.dateProcessed } : {}),
       processingStatus: input.processingStatus,
       confidenceScore: input.confidenceScore,
       errorMessage: input.errorMessage,
@@ -132,7 +137,7 @@ export class InMemoryDocumentRepository implements IDocumentRepository {
 
   public beginProcessingAttempt = async (
     documentId: string,
-    options: { allowPending?: boolean } = {},
+    options: { allowPending?: boolean; processedBy?: string } = {},
   ): Promise<BeginProcessingAttemptResult> => {
     const existing = this.documents.get(documentId);
     if (!existing) {
@@ -141,10 +146,6 @@ export class InMemoryDocumentRepository implements IDocumentRepository {
 
     if (existing.processingStatus === processingStatus.processing) {
       throw new ConflictError('Document is currently being processed.');
-    }
-
-    if (existing.processingStatus === processingStatus.success) {
-      throw new ConflictError('Document has already been processed successfully.');
     }
 
     if (!options.allowPending && existing.processingStatus === processingStatus.pending) {
@@ -157,6 +158,7 @@ export class InMemoryDocumentRepository implements IDocumentRepository {
 
     const updatedDoc: DocumentRecord = {
       ...existing,
+      ...(options.processedBy ? { processedBy: options.processedBy.trim() || 'User' } : {}),
       processingStatus: processingStatus.processing,
       confidenceScore: null,
       errorMessage: null,
@@ -228,9 +230,12 @@ export class InMemoryDocumentRepository implements IDocumentRepository {
     result: UpsertExtractedResultInput,
     completion: CompleteAttemptInput,
   ): Promise<DocumentWithDetails> => {
+    const processedAt = new Date().toISOString();
     await this.upsertExtractedResult(result);
     await this.completeAttempt(attemptId, completion);
     await this.updateDocumentStatus(documentId, {
+      ...(completion.documentType !== undefined ? { documentType: completion.documentType } : {}),
+      dateProcessed: processedAt,
       processingStatus: completion.status,
       confidenceScore: completion.confidenceScore,
       errorMessage: completion.errorMessage,
@@ -247,12 +252,14 @@ export class InMemoryDocumentRepository implements IDocumentRepository {
     attemptId: string,
     errorMessage: string,
   ): Promise<DocumentWithDetails> => {
+    const processedAt = new Date().toISOString();
     await this.completeAttempt(attemptId, {
       status: processingStatus.failed,
       confidenceScore: null,
       errorMessage,
     });
     await this.updateDocumentStatus(documentId, {
+      dateProcessed: processedAt,
       processingStatus: processingStatus.failed,
       confidenceScore: null,
       errorMessage,

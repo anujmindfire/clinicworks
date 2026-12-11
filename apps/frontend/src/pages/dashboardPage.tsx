@@ -254,78 +254,95 @@ export const DashboardPage = () => {
                   <thead className="border-b border-slate-100 bg-slate-50/70 text-xs uppercase tracking-wide text-slate-500">
                     <tr>
                       <th className="px-6 py-3 font-semibold">Document</th>
+                      <th className="px-4 py-3 font-semibold">Type</th>
                       <th className="px-4 py-3 font-semibold">Status</th>
                       <th className="px-4 py-3 font-semibold">Blood Pressure</th>
                       <th className="px-4 py-3 font-semibold">HbA1c</th>
                       <th className="px-4 py-3 font-semibold">Confidence</th>
-                      <th className="px-4 py-3 font-semibold">Uploaded</th>
+                      <th className="px-4 py-3 font-semibold">Processed</th>
                       <th className="px-6 py-3 text-right font-semibold">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {data.recentDocuments.map((doc) => (
-                      <tr key={doc.id} className="hover:bg-slate-50/70">
-                        <td className="px-6 py-4">
-                          <Link
-                            to={`/documents/${doc.id}`}
-                            className="font-medium text-slate-900 hover:text-teal-700"
-                          >
-                            {doc.originalFilename}
-                          </Link>
-                          <p className="text-xs text-slate-400">{doc.attemptCount} attempt(s)</p>
-                        </td>
-                        <td className="px-4 py-4">
-                          <StatusBadge status={doc.processingStatus} />
-                        </td>
-                        <td className="px-4 py-4 tabular-nums text-slate-700">
-                          {formatBloodPressure(doc.extractedResult)}
-                        </td>
-                        <td className="px-4 py-4">
-                          {doc.extractedResult?.hba1cValue !== null &&
-                          doc.extractedResult?.hba1cValue !== undefined ? (
-                            <div className="flex items-center gap-2">
-                              <span className="font-medium tabular-nums text-slate-800">
-                                {doc.extractedResult.hba1cValue}%
-                              </span>
-                              <ClassificationBadge
-                                classification={doc.extractedResult.hba1cClassification}
-                              />
-                            </div>
-                          ) : (
-                            <span className="text-slate-400">—</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-4">
-                          <ConfidenceBar score={doc.confidenceScore} compact />
-                        </td>
-                        <td className="px-4 py-4 text-xs text-slate-500">
-                          {formatDateTime(doc.createdAt)}
-                        </td>
-                        <td className="px-6 py-4 text-right">
-                          <div className="inline-flex items-center gap-2">
-                            {doc.processingStatus === 'FAILED' && (
-                              <button
-                                type="button"
-                                disabled={retryingId === doc.id}
-                                onClick={() => void handleQuickRetry(doc.id)}
-                                className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-700 disabled:opacity-60"
-                              >
-                                <RefreshCw
-                                  className={`h-3.5 w-3.5 ${retryingId === doc.id ? 'animate-spin' : ''}`}
-                                />
-                                Retry
-                              </button>
-                            )}
+                    {data.recentDocuments.map((doc) => {
+                      const canRetry =
+                        doc.processingStatus !== 'PENDING' &&
+                        doc.processingStatus !== 'PROCESSING';
+                      return (
+                        <tr key={doc.id} className="hover:bg-slate-50/70">
+                          <td className="px-6 py-4">
                             <Link
                               to={`/documents/${doc.id}`}
-                              className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                              className="font-medium text-slate-900 hover:text-teal-700"
                             >
-                              Details
+                              {doc.originalFilename}
                             </Link>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
+                            <p className="text-xs text-slate-400">
+                              {doc.attemptCount} attempt(s) &middot; {doc.processedBy || 'User'}
+                            </p>
+                          </td>
+                          <td className="px-4 py-4">
+                            <span className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
+                              {doc.documentType ?? '—'}
+                            </span>
+                          </td>
+                          <td className="px-4 py-4">
+                            <StatusBadge status={doc.processingStatus} />
+                          </td>
+                          <td className="px-4 py-4 tabular-nums text-slate-700">
+                            {formatBloodPressure(doc.extractedResult)}
+                          </td>
+                          <td className="px-4 py-4">
+                            {doc.extractedResult?.hba1cValue !== null &&
+                            doc.extractedResult?.hba1cValue !== undefined ? (
+                              <div className="flex items-center gap-2">
+                                <span className="font-medium tabular-nums text-slate-800">
+                                  {doc.extractedResult.hba1cValue}%
+                                </span>
+                                <ClassificationBadge
+                                  classification={doc.extractedResult.hba1cClassification}
+                                />
+                              </div>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-4">
+                            <ConfidenceBar score={doc.confidenceScore} compact />
+                          </td>
+                          <td className="px-4 py-4 text-xs text-slate-500">
+                            {formatDateTime(doc.dateProcessed ?? doc.createdAt)}
+                          </td>
+                          <td className="px-6 py-4 text-right">
+                            <div className="inline-flex items-center gap-2">
+                              {canRetry && (
+                                <button
+                                  type="button"
+                                  disabled={retryingId === doc.id}
+                                  onClick={() => void handleQuickRetry(doc.id)}
+                                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition disabled:opacity-60 ${
+                                    doc.processingStatus === 'FAILED'
+                                      ? 'bg-rose-600 text-white hover:bg-rose-700'
+                                      : 'border border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100'
+                                  }`}
+                                >
+                                  <RefreshCw
+                                    className={`h-3.5 w-3.5 ${retryingId === doc.id ? 'animate-spin' : ''}`}
+                                  />
+                                  Retry
+                                </button>
+                              )}
+                              <Link
+                                to={`/documents/${doc.id}`}
+                                className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                              >
+                                Details
+                              </Link>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

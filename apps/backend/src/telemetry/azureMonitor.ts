@@ -217,5 +217,54 @@ export const recordDependencySpan = async <T>(
   );
 };
 
+export const createOtelTelemetrySink = () => ({
+  trackEvent: (name: string, properties?: Record<string, string | number | boolean>): void => {
+    if (!azureMonitorEnabled) return;
+    try {
+      const tracer = trace.getTracer('clinicworks-backend');
+      const span = tracer.startSpan(`clinicworks.event.${name}`, {
+        kind: SpanKind.INTERNAL,
+        attributes: properties,
+      });
+      span.setStatus({ code: SpanStatusCode.OK });
+      span.end();
+    } catch {
+      // Ignore telemetry errors
+    }
+  },
+  trackMetric: (name: string, value: number, properties?: Record<string, string>): void => {
+    if (!azureMonitorEnabled) return;
+    try {
+      const tracer = trace.getTracer('clinicworks-backend');
+      const span = tracer.startSpan(`clinicworks.metric.${name}`, {
+        kind: SpanKind.INTERNAL,
+        attributes: {
+          'clinicworks.metric.value': value,
+          ...properties,
+        },
+      });
+      span.setStatus({ code: SpanStatusCode.OK });
+      span.end();
+    } catch {
+      // Ignore telemetry errors
+    }
+  },
+  trackException: (error: Error, properties?: Record<string, string>): void => {
+    if (!azureMonitorEnabled) return;
+    try {
+      const tracer = trace.getTracer('clinicworks-backend');
+      const span = tracer.startSpan('clinicworks.exception', {
+        kind: SpanKind.INTERNAL,
+        attributes: properties,
+      });
+      span.recordException(error);
+      span.setStatus({ code: SpanStatusCode.ERROR, message: error.message });
+      span.end();
+    } catch {
+      // Ignore telemetry errors
+    }
+  },
+});
+
 // Initialize immediately on module import (must be imported first in server.ts)
 initializeAzureMonitor();

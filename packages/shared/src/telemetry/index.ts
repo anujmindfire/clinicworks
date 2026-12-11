@@ -65,12 +65,23 @@ export const initializeTelemetry = (
   }
 };
 
+let customTelemetrySink: ITelemetryService | null = null;
+
+export const registerTelemetrySink = (sink: ITelemetryService | null): void => {
+  customTelemetrySink = sink;
+};
+
 export const telemetry: ITelemetryService = {
   trackEvent: (name, properties) => {
     try {
+      const sanitized = sanitizeProperties(properties);
+      if (customTelemetrySink) {
+        customTelemetrySink.trackEvent(name, sanitized);
+        return;
+      }
       appInsights.defaultClient?.trackEvent({
         name,
-        properties: sanitizeProperties(properties),
+        properties: sanitized,
       });
     } catch {
       // Never allow telemetry errors to disrupt application flow
@@ -78,10 +89,15 @@ export const telemetry: ITelemetryService = {
   },
   trackMetric: (name, value, properties) => {
     try {
+      const sanitized = sanitizeProperties(properties);
+      if (customTelemetrySink) {
+        customTelemetrySink.trackMetric(name, value, sanitized);
+        return;
+      }
       appInsights.defaultClient?.trackMetric({
         name,
         value,
-        properties: sanitizeProperties(properties),
+        properties: sanitized,
       });
     } catch {
       // Never allow telemetry errors to disrupt application flow
@@ -89,9 +105,14 @@ export const telemetry: ITelemetryService = {
   },
   trackException: (error, properties) => {
     try {
+      const sanitized = sanitizeProperties(properties);
+      if (customTelemetrySink) {
+        customTelemetrySink.trackException(error, sanitized);
+        return;
+      }
       appInsights.defaultClient?.trackException({
         exception: error,
-        properties: sanitizeProperties(properties),
+        properties: sanitized,
       });
     } catch {
       // Never allow telemetry errors to disrupt application flow

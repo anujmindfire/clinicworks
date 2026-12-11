@@ -1,8 +1,13 @@
 # ClinicWorks Clinical Processing Rules
 
-All clinical business logic is isolated in pure TypeScript modules under `apps/backend/src/services/clinical/` and executed independently of HTTP controllers and storage/OCR adapters.
+All clinical business logic is isolated in pure TypeScript modules under `packages/shared/src/clinical/` (`@clinicworks/shared/clinical`) and shared identically by the Azure Function App and Backend API.
 
-## 1. Blood Pressure Rules (`bloodPressureRules.ts`)
+## 1. Document Type Classification (`clinicalRulesEngine.ts`)
+
+- OpenAI classifies each document as `BP`, `A1C`, `BOTH`, or `UNKNOWN`.
+- `resolveDocumentType` deterministically confirms the final `document_type` from extracted valid measures (or minor-age BP exclusion / candidate mentions) so downstream confidence scoring and UI reporting are consistent.
+
+## 2. Blood Pressure Rules (`bloodPressureRules.ts`)
 
 1. **Adult-only extraction**: If `patientAge < 18`, Blood Pressure is intentionally omitted (`null`).
 2. **Pair validity**: Both systolic and diastolic must be present, finite, within plausible physiological limits (`systolic 50–300`, `diastolic 30–200`), and satisfy `systolic > diastolic`.
@@ -11,7 +16,7 @@ All clinical business logic is isolated in pure TypeScript modules under `apps/b
    - If multiple qualifying readings exist and valid dates reliably determine a single most recent reading, select the **most recent**.
    - If multiple readings tie for the most recent date, or if missing/incomplete dates prevent determining the most recent reading, select the reading with the **lowest `systolic + diastolic` sum**.
 
-## 2. HbA1c Rules (`hba1cRules.ts`)
+## 3. HbA1c Rules (`hba1cRules.ts`)
 
 1. **Context exclusion**: Goal values, targets, historical examples, previous values, and reference ranges are ignored.
 2. **Value validity**: Finite percentage between `2.0%` and `25.0%`.
@@ -23,22 +28,34 @@ All clinical business logic is isolated in pure TypeScript modules under `apps/b
 
 > **Disclaimer:** These thresholds and labels are **assignment-specific classifications** implemented for this platform exercise and are **not clinical diagnoses**.
 
-## 3. Confidence Score & Status (`confidenceService.ts`)
+## 4. Confidence Score & Status (`confidenceService.ts`)
 
-- When a future AI/OCR model supplies a confidence score in `[0, 1]`, that score is validated and adjusted if required fields are missing or warnings exist.
-- When model confidence is unavailable (e.g., local rule-based mock processing), a documented heuristic computes confidence from:
+- Completeness is evaluated against the classified `document_type`:
+  - `BP`: requires a valid BP reading (or minor-age `<18` exclusion).
+  - `A1C`: requires a valid HbA1c value.
+  - `BOTH`: requires both BP (or minor exclusion) and HbA1c.
+  - `UNKNOWN`: flagged `NEEDS_REVIEW` (capped at `0.45`).
+- When Azure Document Intelligence + Azure OpenAI supply confidence (`0.65 * modelConfidence + 0.35 * ocrConfidence`), the score is adjusted downward (`-0.12`) only if expected measures for `document_type` are missing, plus `-0.05` per warning.
+- When model confidence is unavailable (local rule-based mock processing), a heuristic computes confidence from:
   - Document source type (`selectable_text` = `0.55`, `hybrid` = `0.45`, `scanned_image` = `0.40`, `unknown` = `0.30`)
-  - Clinical field completeness (`+0.20` BP satisfied or legitimately excluded for age `<18`, `+0.20` HbA1c extracted)
+  - Clinical field completeness (`+0.40` for complete single-measure `BP` or `A1C`; `+0.20` each for `BOTH`)
   - Measurement date availability (`+0.04`)
   - Extraction warnings penalty (`-0.08` per warning)
 - Outcomes:
-  - `SUCCESS`: Confidence `>= 0.80`, required clinical fields satisfied, and not an unverified scanned mock PDF.
-  - `NEEDS_REVIEW`: Partial extraction, confidence `< 0.80`, or scanned PDF requiring real OCR verification.
-  - `FAILED`: Extraction threw an error or document was unreadable.
+  - `SUCCESS`: Confidence `>= 0.80`, expected clinical fields for `document_type` satisfied, and not an unverified scanned mock PDF.
+  - `NEEDS_REVIEW`: Missing/incomplete extraction, confidence `< 0.80`, or scanned PDF processed by local mock.
+  - `FAILED`: Technical error prevented processing (retryable).
 
-## 4. Processing Attempts & Retry Integrity
+## 5. Image-Based / Scanned PDF Processing & Known Failure Cases
 
-- Failed documents remain visible in the database and UI.
-- Retrying fetches the original uploaded file via `IStorageService.getFile(doc.filePath)`.
-- A new `processing_attempts` row is appended with `attempt_number = previous_max + 1`.
-- No duplicate `documents` row is created; the existing `documents` row and `extracted_results` row are updated upon completion.
+- Selectable-text PDFs and raster/scanned image PDFs are both processed via **Azure AI Document Intelligence (`prebuilt-read`)** followed by **Azure OpenAI (`gpt-4.1-mini`)** structured JSON extraction.
+- **Documented Failure / Review Cases**:
+  - **Blank or severely degraded scans (< 5 OCR characters)**: Returned as `UNKNOWN` / `NEEDS_REVIEW` with confidence `<= 0.35` and a warning (`insufficient readable text`).
+  - **Low-resolution / rotated / handwritten scans**: Lower word-level OCR confidence pulls the combined confidence below `0.80`, automatically routing the document to `NEEDS_REVIEW` rather than silently auto-approving.
+  - **Document Intelligence Free (`F0`) tier page limit**: `F0` processes the first 2 pages of multi-page PDFs; upgrade to `S0` for multi-page clinical packets.
+  - **Malformed / non-PDF uploads**: Rejected at upload with HTTP `400` (`%PDF-` magic-header validation) or persisted as `FAILED` if corrupted downstream.
+
+## 6. Processing Attempts & Retry Integrity
+
+- Failed, Needs Review, and Success documents remain visible in PostgreSQL and the UI, and can all be reprocessed via the **Retry** action (concurrent retries while `PENDING`/`PROCESSING` return `409 Conflict`).
+- Retrying fetches the original uploaded PDF via `IStorageService.getFile(doc.filePath)`, appends a new `processing_attempts` row (`attempt_number = previous_max + 1`), and updates the existing `documents` and `extracted_results` rows without duplicating the document.

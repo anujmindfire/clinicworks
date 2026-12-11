@@ -7,7 +7,12 @@ import {
   type NonAttribute,
   type Sequelize,
 } from 'sequelize';
-import { processingStatus, type ProcessingStatus } from '../constants/clinical';
+import {
+  documentTypes,
+  processingStatus,
+  type DocumentType,
+  type ProcessingStatus,
+} from '../constants/clinical';
 import type { ExtractResultModel } from './extractResult';
 import type { ProcessingAttemptModel } from './processingAttempt';
 
@@ -20,6 +25,9 @@ export class DocumentModel extends Model<
   declare filePath: string;
   declare contentType: string;
   declare fileSize: number;
+  declare documentType: CreationOptional<DocumentType | null>;
+  declare processedBy: CreationOptional<string>;
+  declare dateProcessed: CreationOptional<Date | null>;
   declare processingStatus: CreationOptional<ProcessingStatus>;
   declare confidenceScore: CreationOptional<number | null>;
   declare errorMessage: CreationOptional<string | null>;
@@ -60,6 +68,27 @@ export const initDocumentModel = (sequelize: Sequelize): typeof DocumentModel =>
         validate: {
           min: 1,
         },
+      },
+      documentType: {
+        type: DataTypes.STRING(16),
+        allowNull: true,
+        defaultValue: null,
+        field: 'document_type',
+        validate: {
+          isIn: [Object.values(documentTypes)],
+        },
+      },
+      processedBy: {
+        type: DataTypes.STRING(120),
+        allowNull: false,
+        defaultValue: 'User',
+        field: 'processed_by',
+      },
+      dateProcessed: {
+        type: DataTypes.DATE,
+        allowNull: true,
+        defaultValue: null,
+        field: 'date_processed',
       },
       processingStatus: {
         type: DataTypes.STRING(32),

@@ -2,6 +2,7 @@ import {
   clinicalLimits,
   confidenceThresholds,
   documentSourceTypes,
+  documentTypes,
   processingStatus,
   type ProcessingStatus,
 } from '../constants/clinical';
@@ -15,6 +16,16 @@ export const evaluateConfidenceAndStatus = (input: ConfidenceInput): ConfidenceA
   const hasBpSatisfied = input.bloodPressure !== null || bpExcludedForMinor;
   const hasHbA1c = input.hba1c !== null;
 
+  // Completeness is evaluated against the classified document type (BP-only, A1C-only, or BOTH)
+  const isCompleteForDocumentType =
+    input.documentType === documentTypes.bp
+      ? hasBpSatisfied
+      : input.documentType === documentTypes.a1c
+        ? hasHbA1c
+        : input.documentType === documentTypes.both
+          ? hasBpSatisfied && hasHbA1c
+          : false;
+
   let score: number;
   let confidenceMethod: 'model' | 'heuristic';
 
@@ -26,9 +37,11 @@ export const evaluateConfidenceAndStatus = (input: ConfidenceInput): ConfidenceA
   ) {
     confidenceMethod = 'model';
     score = input.modelConfidence;
-    if (!hasBpSatisfied || !hasHbA1c) {
+    if (!isCompleteForDocumentType) {
       score -= 0.12;
-      notes.push('Adjusted model confidence downward due to partial clinical field completeness.');
+      notes.push(
+        `Adjusted model confidence downward due to incomplete extraction for document type ${input.documentType}.`,
+      );
     }
     if (input.warnings.length > 0) {
       score -= Math.min(0.2, input.warnings.length * 0.05);
@@ -46,8 +59,14 @@ export const evaluateConfidenceAndStatus = (input: ConfidenceInput): ConfidenceA
     }
 
     let completenessBonus = 0;
-    if (hasBpSatisfied) completenessBonus += 0.2;
-    if (hasHbA1c) completenessBonus += 0.2;
+    if (input.documentType === documentTypes.bp) {
+      if (hasBpSatisfied) completenessBonus = 0.4;
+    } else if (input.documentType === documentTypes.a1c) {
+      if (hasHbA1c) completenessBonus = 0.4;
+    } else if (input.documentType === documentTypes.both) {
+      if (hasBpSatisfied) completenessBonus += 0.2;
+      if (hasHbA1c) completenessBonus += 0.2;
+    }
 
     const hasDates =
       (input.bloodPressure === null || input.bloodPressure.measurementDate !== null) &&
@@ -59,7 +78,7 @@ export const evaluateConfidenceAndStatus = (input: ConfidenceInput): ConfidenceA
     score = clampScore(baseScore + completenessBonus + dateBonus - warningPenalty);
 
     notes.push(
-      `Computed heuristic confidence (${score}) from source=${input.documentSourceType}, BP=${hasBpSatisfied ? 'complete' : 'missing'}, HbA1c=${hasHbA1c ? 'complete' : 'missing'}.`,
+      `Computed heuristic confidence (${score}) from source=${input.documentSourceType}, type=${input.documentType}, complete=${isCompleteForDocumentType ? 'yes' : 'no'}.`,
     );
   }
 
@@ -75,13 +94,13 @@ export const evaluateConfidenceAndStatus = (input: ConfidenceInput): ConfidenceA
     notes.push(
       'Flagged as Needs Review: scanned/image-based PDF requires real OCR (Azure AI Document Intelligence) for verification.',
     );
-  } else if (score >= confidenceThresholds.successMin && hasBpSatisfied && hasHbA1c) {
+  } else if (score >= confidenceThresholds.successMin && isCompleteForDocumentType) {
     resolvedStatus = processingStatus.success;
   } else {
     resolvedStatus = processingStatus.needsReview;
-    if (!hasBpSatisfied || !hasHbA1c) {
+    if (!isCompleteForDocumentType) {
       notes.push(
-        'Flagged as Needs Review: partial clinical extraction requires manual verification.',
+        `Flagged as Needs Review: expected clinical value(s) for document type ${input.documentType} could not be reliably extracted.`,
       );
     } else if (score < confidenceThresholds.successMin) {
       notes.push(
