@@ -21,7 +21,8 @@ const createUploadedFileMetadataSchema = (maxBytes: number) =>
         'any.invalid': 'Only .pdf files are accepted.',
       }),
     mimetype: Joi.string()
-      .valid(...uploadConstraints.allowedMimeTypes)
+      .valid(...uploadConstraints.allowedMimeTypes, 'application/octet-stream', '')
+      .allow('')
       .required()
       .messages({
         'any.only': 'Invalid content type. Only application/pdf uploads are accepted.',

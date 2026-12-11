@@ -8,6 +8,15 @@ export const processingStatus = {
 
 export type ProcessingStatus = (typeof processingStatus)[keyof typeof processingStatus];
 
+export const documentTypes = {
+  bp: 'BP',
+  a1c: 'A1C',
+  both: 'BOTH',
+  unknown: 'UNKNOWN',
+} as const;
+
+export type DocumentType = (typeof documentTypes)[keyof typeof documentTypes];
+
 /**
  * Assignment-specific HbA1c classification labels.
  * IMPORTANT: Assignment-specific business classifications only — NOT clinical diagnoses.

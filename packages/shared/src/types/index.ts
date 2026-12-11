@@ -1,5 +1,6 @@
 import type {
     DocumentSourceType,
+    DocumentType,
     HbA1cClassification,
     ProcessingStatus,
 } from '../constants/clinical';
@@ -23,6 +24,9 @@ export interface DocumentRecord {
     filePath: string;
     contentType: string;
     fileSize: number;
+    documentType: DocumentType | null;
+    processedBy: string;
+    dateProcessed: string | null;
     processingStatus: ProcessingStatus;
     confidenceScore: number | null;
     errorMessage: string | null;
@@ -98,6 +102,7 @@ export interface RawHbA1cCandidate {
 
 export interface RawDocumentExtraction {
     documentSourceType: DocumentSourceType;
+    documentType?: DocumentType;
     processorProvider: string;
     isMock: boolean;
     patientAge: number | null;
@@ -120,6 +125,7 @@ export interface SelectedHbA1c {
 }
 
 export interface ClinicalEvaluationResult {
+    documentType: DocumentType;
     patientAge: number | null;
     bloodPressure: SelectedBloodPressure | null;
     hba1c: SelectedHbA1c | null;
@@ -297,10 +303,13 @@ export interface CreateDocumentInput {
     filePath: string;
     contentType: string;
     fileSize: number;
+    processedBy?: string;
     processingStatus: ProcessingStatus;
 }
 
 export interface UpdateDocumentStatusInput {
+    documentType?: DocumentType | null;
+    dateProcessed?: string | null;
     processingStatus: ProcessingStatus;
     confidenceScore: number | null;
     errorMessage: string | null;
@@ -325,6 +334,7 @@ export interface CreateAttemptInput {
 }
 
 export interface CompleteAttemptInput {
+    documentType?: DocumentType | null;
     status: ProcessingStatus;
     confidenceScore: number | null;
     errorMessage: string | null;
@@ -355,7 +365,7 @@ export interface IDocumentRepository {
   getNextAttemptNumber(documentId: string): Promise<number>;
   beginProcessingAttempt(
     documentId: string,
-    options?: { allowPending?: boolean },
+    options?: { allowPending?: boolean; processedBy?: string },
   ): Promise<BeginProcessingAttemptResult>;
   claimAttemptForExecution(
     documentId: string,
@@ -427,6 +437,7 @@ export interface IWorkflowDispatcher {
 export interface ConfidenceInput {
   modelConfidence: number | null;
   documentSourceType: DocumentSourceType;
+  documentType: DocumentType;
   isMock: boolean;
   patientAge: number | null;
   bloodPressure: SelectedBloodPressure | null;
@@ -460,6 +471,7 @@ export interface UploadDocumentPayload {
   originalFilename: string;
   contentType: string;
   fileSize: number;
+  processedBy?: string;
 }
 
 export interface AppDependencies {

@@ -1,6 +1,10 @@
 import { DefaultAzureCredential } from '@azure/identity';
 import Joi from 'joi';
-import { documentSourceTypes } from '../constants/clinical';
+import {
+  documentSourceTypes,
+  documentTypes,
+  type DocumentType,
+} from '../constants/clinical';
 import type {
   AzureAiProcessorConfig,
   DocumentProcessingContext,
@@ -16,6 +20,12 @@ import { logger } from '../config/logger';
 import { telemetry } from '../telemetry/index';
 
 const cognitiveServicesScope = 'https://cognitiveservices.azure.com/.default';
+const validDocumentTypes: DocumentType[] = [
+  documentTypes.bp,
+  documentTypes.a1c,
+  documentTypes.both,
+  documentTypes.unknown,
+];
 const validReadingContexts: ReadingContextCategory[] = [
   'current',
   'goal',
@@ -62,6 +72,7 @@ interface OpenAiChatResponse {
 }
 
 interface ValidatedOpenAiExtraction {
+  documentType: DocumentType;
   patientAge: number | null;
   bpCandidates: RawBloodPressureCandidate[];
   hba1cCandidates: RawHbA1cCandidate[];
@@ -70,12 +81,18 @@ interface ValidatedOpenAiExtraction {
 }
 
 const openAiExtractionSchema = Joi.object<ValidatedOpenAiExtraction>({
-  patientAge: Joi.number().integer().min(0).max(150).allow(null).default(null),
+  documentType: Joi.string()
+    .uppercase()
+    .valid(...validDocumentTypes)
+    .default(documentTypes.unknown),
+  // Keep numeric validation permissive so OCR typos or out-of-range values are filtered by
+  // deterministic clinical rules rather than failing the entire extraction request.
+  patientAge: Joi.number().min(0).max(150).allow(null).default(null),
   bpCandidates: Joi.array()
     .items(
       Joi.object<RawBloodPressureCandidate>({
-        systolic: Joi.number().min(30).max(350).allow(null).default(null),
-        diastolic: Joi.number().min(20).max(250).allow(null).default(null),
+        systolic: Joi.number().allow(null).default(null),
+        diastolic: Joi.number().allow(null).default(null),
         measurementDate: Joi.string().trim().max(32).allow(null, '').default(null),
         context: Joi.string()
           .valid(...validReadingContexts)
@@ -87,7 +104,7 @@ const openAiExtractionSchema = Joi.object<ValidatedOpenAiExtraction>({
   hba1cCandidates: Joi.array()
     .items(
       Joi.object<RawHbA1cCandidate>({
-        value: Joi.number().min(1).max(30).allow(null).default(null),
+        value: Joi.number().allow(null).default(null),
         measurementDate: Joi.string().trim().max(32).allow(null, '').default(null),
         context: Joi.string()
           .valid(...validReadingContexts)
@@ -106,6 +123,7 @@ const clinicalExtractionSystemPrompt = [
   'NEVER include patient names, dates of birth, addresses, phone numbers, medical record numbers, or other PII in your response.',
   'Return strictly valid JSON with this exact schema:',
   '{',
+  '  "documentType": "BP" | "A1C" | "BOTH" | "UNKNOWN",',
   '  "patientAge": number | null,',
   '  "bpCandidates": [',
   '    { "systolic": number | null, "diastolic": number | null, "measurementDate": "YYYY-MM-DD" | null, "context": "current"|"goal"|"target"|"previous"|"historical"|"past"|"reference_range"|"example", "label": string }',
@@ -117,9 +135,11 @@ const clinicalExtractionSystemPrompt = [
   '  "warnings": string[]',
   '}',
   'Rules:',
+  '- Set documentType to "BP" if the document contains Blood Pressure information, "A1C" if it contains HbA1c/Hemoglobin A1c information, "BOTH" if it contains both measures, or "UNKNOWN" if neither is present.',
   '- Extract ALL Blood Pressure (systolic/diastolic) and HbA1c (%) mentions with accurate context labels so downstream deterministic clinical rules can filter them.',
   '- Mark goals, targets, previous/historical readings, reference ranges, and examples with the appropriate context value.',
   '- Convert measurement dates to ISO YYYY-MM-DD when unambiguous; otherwise use null.',
+  '- Do NOT invent values when information cannot be reliably determined.',
   '- Set modelConfidence between 0 and 1 reflecting clarity and completeness of the extracted values.',
   '- Keep warnings concise and strictly non-PII.',
 ].join('\n');
@@ -409,6 +429,7 @@ export class AzureDocumentProcessorAdapter implements IDocumentProcessor {
     if (!ocr.text || ocr.text.length < 5) {
       return {
         documentSourceType,
+        documentType: documentTypes.unknown,
         processorProvider: this.getProviderName(),
         isMock: false,
         patientAge: null,
@@ -428,9 +449,13 @@ export class AzureDocumentProcessorAdapter implements IDocumentProcessor {
 
     return {
       documentSourceType,
+      documentType: extracted.documentType,
       processorProvider: this.getProviderName(),
       isMock: false,
-      patientAge: extracted.patientAge,
+      patientAge:
+        extracted.patientAge !== null && Number.isFinite(extracted.patientAge)
+          ? Math.round(extracted.patientAge)
+          : null,
       bpCandidates: extracted.bpCandidates.map((candidate) => ({
         ...candidate,
         measurementDate: candidate.measurementDate || null,

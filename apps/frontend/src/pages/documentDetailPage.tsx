@@ -55,7 +55,7 @@ export const DocumentDetailPage = () => {
   const er = document.extractedResult;
   const isMinorExcluded = isBloodPressureExcludedForAge(er);
   const canRetry =
-    document.processingStatus === 'FAILED' || document.processingStatus === 'NEEDS_REVIEW';
+    document.processingStatus !== 'PENDING' && document.processingStatus !== 'PROCESSING';
 
   return (
     <div className="space-y-6">
@@ -78,14 +78,20 @@ export const DocumentDetailPage = () => {
                 <h2 className="truncate text-xl font-bold text-slate-900">
                   {document.originalFilename}
                 </h2>
+                {document.documentType && (
+                  <span className="inline-flex items-center rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-600/20">
+                    {document.documentType}
+                  </span>
+                )}
                 <StatusBadge status={document.processingStatus} />
               </div>
               <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-500">
                 <span>ID: {document.id}</span>
+                <span>Document Type: {document.documentType ?? 'Pending'}</span>
+                <span>Processed By: {document.processedBy || 'User'}</span>
                 <span>Size: {formatFileSize(document.fileSize)}</span>
-                <span>Type: {document.contentType}</span>
+                <span>Date Processed: {formatDateTime(document.dateProcessed)}</span>
                 <span>Uploaded: {formatDateTime(document.createdAt)}</span>
-                <span>Updated: {formatDateTime(document.updatedAt)}</span>
               </div>
             </div>
           </div>

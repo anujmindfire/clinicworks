@@ -104,11 +104,7 @@ resource logicApp 'Microsoft.Logic/workflows@2019-05-01' = {
               attemptId: '@triggerBody()?[\'attemptId\']'
             }
             retryPolicy: {
-              type: 'exponential'
-              count: 2
-              interval: 'PT10S'
-              minimumInterval: 'PT5S'
-              maximumInterval: 'PT30S'
+              type: 'none'
             }
           }
           runtimeConfiguration: {

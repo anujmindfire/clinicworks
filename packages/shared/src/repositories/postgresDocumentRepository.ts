@@ -49,6 +49,9 @@ const mapDocumentModel = (row: DocumentModel): DocumentRecord => ({
   filePath: row.filePath,
   contentType: row.contentType,
   fileSize: Number(row.fileSize),
+  documentType: row.documentType ?? null,
+  processedBy: row.processedBy || 'User',
+  dateProcessed: row.dateProcessed ? toIsoString(row.dateProcessed) : null,
   processingStatus: row.processingStatus,
   confidenceScore: toNullableNumber(row.confidenceScore),
   errorMessage: row.errorMessage,
@@ -97,6 +100,7 @@ export class PostgresDocumentRepository implements IDocumentRepository {
       filePath: input.filePath,
       contentType: input.contentType,
       fileSize: input.fileSize,
+      processedBy: input.processedBy?.trim() || 'User',
       processingStatus: input.processingStatus,
     });
     return mapDocumentModel(created);
@@ -112,6 +116,10 @@ export class PostgresDocumentRepository implements IDocumentRepository {
     }
 
     await doc.update({
+      ...(input.documentType !== undefined ? { documentType: input.documentType } : {}),
+      ...(input.dateProcessed !== undefined
+        ? { dateProcessed: input.dateProcessed ? new Date(input.dateProcessed) : null }
+        : {}),
       processingStatus: input.processingStatus,
       confidenceScore: input.confidenceScore,
       errorMessage: input.errorMessage,
@@ -183,7 +191,7 @@ export class PostgresDocumentRepository implements IDocumentRepository {
 
   public beginProcessingAttempt = async (
     documentId: string,
-    options: { allowPending?: boolean } = {},
+    options: { allowPending?: boolean; processedBy?: string } = {},
   ): Promise<BeginProcessingAttemptResult> =>
     this.sequelize.transaction(async (transaction) => {
       const doc = await this.models.Document.findByPk(documentId, {
@@ -197,10 +205,6 @@ export class PostgresDocumentRepository implements IDocumentRepository {
 
       if (doc.processingStatus === processingStatus.processing) {
         throw new ConflictError('Document is currently being processed.');
-      }
-
-      if (doc.processingStatus === processingStatus.success) {
-        throw new ConflictError('Document has already been processed successfully.');
       }
 
       if (!options.allowPending && doc.processingStatus === processingStatus.pending) {
@@ -218,6 +222,7 @@ export class PostgresDocumentRepository implements IDocumentRepository {
 
       await doc.update(
         {
+          ...(options.processedBy ? { processedBy: options.processedBy.trim() || 'User' } : {}),
           processingStatus: processingStatus.processing,
           confidenceScore: null,
           errorMessage: null,
@@ -359,18 +364,22 @@ export class PostgresDocumentRepository implements IDocumentRepository {
         },
       );
 
+      const processedAt = new Date();
+
       await attempt.update(
         {
           status: completion.status,
           confidenceScore: completion.confidenceScore,
           errorMessage: completion.errorMessage,
-          completedAt: new Date(),
+          completedAt: processedAt,
         },
         { transaction },
       );
 
       await doc.update(
         {
+          ...(completion.documentType !== undefined ? { documentType: completion.documentType } : {}),
+          dateProcessed: processedAt,
           processingStatus: completion.status,
           confidenceScore: completion.confidenceScore,
           errorMessage: completion.errorMessage,
@@ -416,18 +425,21 @@ export class PostgresDocumentRepository implements IDocumentRepository {
         return;
       }
 
+      const processedAt = new Date();
+
       await attempt.update(
         {
           status: processingStatus.failed,
           confidenceScore: null,
           errorMessage,
-          completedAt: new Date(),
+          completedAt: processedAt,
         },
         { transaction },
       );
 
       await doc.update(
         {
+          dateProcessed: processedAt,
           processingStatus: processingStatus.failed,
           confidenceScore: null,
           errorMessage,

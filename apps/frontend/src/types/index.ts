@@ -7,6 +7,7 @@ export type {
   DocumentRecord,
   DocumentsListData,
   DocumentSummaryItem,
+  DocumentType,
   DocumentWithDetails,
   ExtractedResultRecord,
   ExtractionMetadata,

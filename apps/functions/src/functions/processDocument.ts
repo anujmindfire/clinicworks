@@ -162,6 +162,7 @@ const processDocumentHandler = async (
         extractionMetadata: evaluation.metadata,
       },
       {
+        documentType: evaluation.documentType,
         status: evaluation.processingStatus,
         confidenceScore: evaluation.confidenceScore,
         errorMessage: null,
@@ -175,6 +176,7 @@ const processDocumentHandler = async (
         documentId: document.id,
         attemptId: attempt.id,
         attemptNumber: attempt.attemptNumber,
+        documentType: updated.documentType,
         status: updated.processingStatus,
         confidenceScore: updated.confidenceScore,
         durationMs,
@@ -186,6 +188,7 @@ const processDocumentHandler = async (
       documentId: document.id,
       attemptId: attempt.id,
       attemptNumber: attempt.attemptNumber,
+      documentType: updated.documentType ?? 'UNKNOWN',
       status: updated.processingStatus,
     });
     telemetry.trackMetric('DocumentProcessingDurationMs', durationMs, {
@@ -200,6 +203,7 @@ const processDocumentHandler = async (
           documentId: updated.id,
           attemptId: attempt.id,
           attemptNumber: attempt.attemptNumber,
+          documentType: updated.documentType,
           status: updated.processingStatus,
           confidenceScore: updated.confidenceScore,
           alreadyProcessed: false,

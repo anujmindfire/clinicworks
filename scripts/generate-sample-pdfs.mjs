@@ -108,6 +108,24 @@ const main = async () => {
       buffer: buildScannedImageOnlyPdf(),
     },
     {
+      filename: 'synthetic-bp-only.pdf',
+      buffer: buildSelectablePdf([
+        'ClinicWorks Synthetic Blood Pressure Visit Note',
+        'Patient Age: 48',
+        `Goal BP: 120/80 mmHg ${today}`,
+        `Blood Pressure: 138/88 mmHg ${today}`,
+      ]),
+    },
+    {
+      filename: 'synthetic-hba1c-only.pdf',
+      buffer: buildSelectablePdf([
+        'ClinicWorks Synthetic Lab Report - Hemoglobin A1c',
+        'Patient Age: 52',
+        'Reference range: < 5.7%',
+        `Hemoglobin A1c: 7.4% ${today}`,
+      ]),
+    },
+    {
       filename: 'synthetic-retry-recover-case.pdf',
       buffer: buildSelectablePdf([
         'ClinicWorks Synthetic Retry Recovery Case',

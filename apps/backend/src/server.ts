@@ -1,4 +1,5 @@
 import {
+  createOtelTelemetrySink,
   isAzureMonitorEnabled,
   shutdownBackendTelemetry,
 } from './telemetry/azureMonitor';
@@ -26,6 +27,7 @@ import {
   InMemoryDocumentRepository,
   PostgresDocumentRepository,
 } from '@clinicworks/shared/repositories';
+import { registerTelemetrySink } from '@clinicworks/shared/telemetry';
 import { ConfigurationError } from '@clinicworks/shared/utils';
 import { LocalStorageService } from './services/storage/localStorageService';
 import { AzureBlobStorageAdapter } from './services/storage/azureBlobStorageAdapter';
@@ -33,6 +35,10 @@ import { MockDocumentProcessor } from './services/processing/mockDocumentProcess
 import { AzureDocumentProcessorAdapter } from './services/processing/azureDocumentProcessorAdapter';
 import { LogicAppWorkflowDispatcher } from './services/workflow/logicAppDispatcher';
 import { createApp } from './app';
+
+if (isAzureMonitorEnabled()) {
+  registerTelemetrySink(createOtelTelemetrySink());
+}
 
 class RemoteAzureWorkflowProcessorDescriptor implements IDocumentProcessor {
   public getProviderName = (): string => 'azure-logic-app+function-pipeline';
